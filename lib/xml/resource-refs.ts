@@ -61,12 +61,16 @@ export function buildResNameIndex(
 
 function dirResType(dir: string): string | null {
   const d = dir.toLowerCase();
-  // drawable / drawable-xxx / mipmap / layout / raw / anim
+  // drawable / drawable-xxx / mipmap / layout / raw / anim / color / menu / xml / font
   if (/^drawable/.test(d)) return "drawable";
   if (/^mipmap/.test(d)) return "mipmap";
   if (/^layout/.test(d)) return "layout";
   if (/^raw/.test(d)) return "raw";
   if (/^anim/.test(d)) return "anim";
+  if (/^color/.test(d)) return "color";
+  if (/^menu/.test(d)) return "menu";
+  if (/^xml/.test(d)) return "xml";
+  if (/^font/.test(d)) return "font";
   return null;
 }
 
@@ -181,6 +185,16 @@ export function stubMissingRefs(
     definedRe.lastIndex = 0;
     while ((dm = definedRe.exec(f.text)) !== null) definedInProject.add(canonType(dm[1]) + ":" + dm[2] + ":" + qualifier);
   }
+  // M476b：目录型资源（color/x.xml、drawable/x.png、menu/x.xml…）文件名即资源名，也是"已定义"。
+  // 不登记的话 @color/x 引用会被误判缺失 → 桩里再定义一份 → 和项目同名文件撞（aapt2 conflicting value）。
+  const dirFileRe = /^([a-z]+)(?:-([\w]+))?[/\\]([^/\\]+)\.[A-Za-z0-9.]+$/;
+  for (const f of out) {
+    const dm2 = f.path.match(dirFileRe);
+    if (!dm2) continue;
+    const t = canonType(dirResType(dm2[1]) || "");
+    if (!t) continue; // values 等目录上面已按内容收
+    definedInProject.add(t + ":" + dm2[3] + ":" + (dm2[2] || ""));
+  }
 
   // 布局/菜单里用 @+id/ 声明过的 id 已在 res 中，不能再补 <item type="id">
   const declaredIds = new Set<string>();
@@ -208,9 +222,10 @@ export function stubMissingRefs(
     const name = r.name;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue; // R 里根本不可能有这种名字
 
-    // M475 统一守卫：任何 values 类资源，项目默认配置已定义就不补桩（防 axv_stub 撞值）
-    const isValueType = ["string","color","dimen","bool","integer","fraction","style","plurals"].includes(r.type) || r.type.endsWith("array") || r.type === "plurals" || r.type === "declare-styleable";
-    if (isValueType && definedInProject.has(canonType(r.type) + ":" + name + ":")) { skipped.push(key); continue; }
+    // M475/M476b 统一守卫：项目默认配置已定义就不补桩（防 axv_stub 撞值）。
+    // M476b 起对【所有类型】生效：values 类按内容收录，目录型（color/drawable/menu…）按文件名收录。
+    // drawable/menu/anim 等原来不走这个守卫，导致 res/color/chip_text.xml 和桩撞值（退件系统实报）。
+    if (definedInProject.has(canonType(r.type) + ":" + name + ":")) { skipped.push(key); continue; }
 
     if (r.type === "id") {
       if (declaredIds.has(name)) { skipped.push(key); continue; }

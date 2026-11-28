@@ -30,7 +30,7 @@ export function buildResNameIndex(
     for (const [rel, text] of Object.entries(valuesXmlTexts)) {
       const base = rel.replace(/^.*\//, "").replace(/\.xml$/, "");
       // 跳过 strings/ids/colors 等子集里的，name 才是资源名
-      const re = /<(string|color|dimen|style|string-array|integer-array|bool|integer|fraction|declare-styleable)\s+[^>]*name\s*=\s*"([^"]+)"/g;
+      const re = /<(array|string|color|dimen|style|string-array|integer-array|bool|integer|fraction|declare-styleable)\s+[^>]*name\s*=\s*"([^"]+)"/g;
       let mm;
       while ((mm = re.exec(text)) !== null) {
         const tag = mm[1];

@@ -337,6 +337,12 @@ export async function collectProjectRes(
 
       if (VALUE_TYPES.has(ref.type)) {
         await scanValues();
+        // v1.94-rc：项目已定义的 value 资源（含 array/string-array 等）不再补桩，
+        // 否则 axv_stub.xml 会和项目同名资源撞值，aapt2 link 报 conflicting value
+        if (projectValueDefs.has(key)) {
+          defs.add(key);
+          continue;
+        }
         const rel = valuesIndex.get(key);
         if (!rel) {
           missing.add(key);

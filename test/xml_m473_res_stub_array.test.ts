@@ -42,4 +42,18 @@ describe("M473 res-refs: 项目已定义纯 <array> 不被误判缺失（aapt2 �
     // 项目已定义 → 不该在缺失列表里
     expect(miss.map((m) => m.type + "/" + m.name)).not.toContain("array/scan_period_entries");
   });
+
+  it("M474 双保险：即使索引漏判（missing 里带 array）+ 项目 values 已有定义 → stubMissingRefs 不补桩", () => {
+    const valuesXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <array name="scan_period_entries"><item>1</item></array>
+</resources>`;
+    const files = [rf("values/arrays.xml", valuesXml), rf("layout/main.xml", `<FrameLayout/>`)];
+    // 强行把 array/scan_period_entries 当 missing 传进去（模拟索引漏判）
+    const r = stubMissingRefs(files, [{ type: "array", name: "scan_period_entries" }]);
+    // 项目 arrays.xml 已定义 → 应 skip，不生成 axv_stub_ids 里同名 array
+    const stub = r.files.find((f) => f.path === "values/axv_stub_ids.xml");
+    expect(stub?.text ?? "").not.toContain("scan_period_entries");
+    expect(r.skipped).toContain("array/scan_period_entries");
+  });
 });

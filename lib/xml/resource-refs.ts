@@ -161,6 +161,17 @@ export function stubMissingRefs(
   const out: StubFile[] = files.map((f) => ({ path: f.path, text: f.text, ...(f.base64 ? { base64: f.base64 } : {}) }));
   const have = new Set(out.map((f) => f.path));
 
+  // v1.94-rc：预扫项目 values xml 里已定义的资源名（含纯 <array>）——已定义的不再补桩，
+  // 否则 axv_stub.xml 会和项目同名资源撞值，aapt2 link 报 "conflicting value"
+  const definedInProject = new Set<string>();
+  const definedRe = /<(array|string|color|dimen|style|string-array|integer-array|bool|integer|fraction|plurals|declare-styleable)\s+[^>]*name\s*=\s*"([^"]+)"/g;
+  for (const f of out) {
+    if (!f.text || !/^values(\/|$)/.test(f.path) || !/\.xml$/i.test(f.path)) continue;
+    let dm: RegExpExecArray | null;
+    definedRe.lastIndex = 0;
+    while ((dm = definedRe.exec(f.text)) !== null) definedInProject.add(dm[1] + "/" + dm[2]);
+  }
+
   // 布局/菜单里用 @+id/ 声明过的 id 已在 res 中，不能再补 <item type="id">
   const declaredIds = new Set<string>();
   for (const f of out) {
@@ -200,7 +211,11 @@ export function stubMissingRefs(
     if (r.type === "fraction") { addVal(key, `<fraction name="${name}">50%</fraction>`); continue; }
     if (r.type === "style") { addVal(key, `<style name="${name}" parent="" />`); continue; }
     if (r.type === "plurals") { addVal(key, `<plurals name="${name}"><item quantity="other">%s</item></plurals>`); continue; }
-    if (r.type.endsWith("array")) { addVal(key, `<${r.type} name="${name}" />`); continue; }
+    if (r.type.endsWith("array")) {
+      if (definedInProject.has(key)) { skipped.push(key); continue; } // 项目已定义，不补桩
+      addVal(key, `<${r.type} name="${name}" />`); continue;
+    }
+    if (definedInProject.has(key)) { skipped.push(key); continue; } // M474：其它 values 类型同理，已定义不补
 
     if (r.type === "drawable" || r.type === "mipmap") {
       const p = `drawable/${name}.xml`;

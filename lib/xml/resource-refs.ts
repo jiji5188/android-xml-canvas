@@ -161,15 +161,20 @@ export function stubMissingRefs(
   const out: StubFile[] = files.map((f) => ({ path: f.path, text: f.text, ...(f.base64 ? { base64: f.base64 } : {}) }));
   const have = new Set(out.map((f) => f.path));
 
-  // v1.94-rc：预扫项目 values xml 里已定义的资源名（含纯 <array>）——已定义的不再补桩，
-  // 否则 axv_stub.xml 会和项目同名资源撞值，aapt2 link 报 "conflicting value"
+  // v1.94-rc + M475：预扫项目 values xml 已定义资源名（含纯 <array>、变体目录 values-night/values-v21）
+  // 已定义不补桩，否则 axv_stub.xml 和项目同名资源撞值，aapt2 link 报 "conflicting value"
+  // key = type:name:qualifier（qualifier 取自 values 目录后缀，如 night/v21），同名不同配置互不冲突
   const definedInProject = new Set<string>();
   const definedRe = /<(array|string|color|dimen|style|string-array|integer-array|bool|integer|fraction|plurals|declare-styleable)\s+[^>]*name\s*=\s*"([^"]+)"/g;
   for (const f of out) {
-    if (!f.text || !/^values(\/|$)/.test(f.path) || !/\.xml$/i.test(f.path)) continue;
+    if (!f.text || !/\.xml$/i.test(f.path)) continue;
+    // values/xxx.xml、values-night/xxx.xml、values-v21/xxx.xml
+    const vm = f.path.match(/^(values(?:-\w+)?)[/\\][^/\\]+\.xml$/i);
+    if (!vm) continue;
+    const qualifier = (vm[1].replace(/^values/i, "").slice(1) || ""); // "" | "night" | "v21"
     let dm: RegExpExecArray | null;
     definedRe.lastIndex = 0;
-    while ((dm = definedRe.exec(f.text)) !== null) definedInProject.add(dm[1] + "/" + dm[2]);
+    while ((dm = definedRe.exec(f.text)) !== null) definedInProject.add(dm[1] + ":" + dm[2] + ":" + qualifier);
   }
 
   // 布局/菜单里用 @+id/ 声明过的 id 已在 res 中，不能再补 <item type="id">
@@ -198,6 +203,10 @@ export function stubMissingRefs(
     const name = r.name;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue; // R 里根本不可能有这种名字
 
+    // M475 统一守卫：任何 values 类资源，项目默认配置已定义就不补桩（防 axv_stub 撞值）
+    const isValueType = ["string","color","dimen","bool","integer","fraction","style","plurals"].includes(r.type) || r.type.endsWith("array") || r.type === "plurals" || r.type === "declare-styleable";
+    if (isValueType && definedInProject.has(r.type + ":" + name + ":")) { skipped.push(key); continue; }
+
     if (r.type === "id") {
       if (declaredIds.has(name)) { skipped.push(key); continue; }
       addVal(key, `<item type="id" name="${name}" />`);
@@ -212,10 +221,8 @@ export function stubMissingRefs(
     if (r.type === "style") { addVal(key, `<style name="${name}" parent="" />`); continue; }
     if (r.type === "plurals") { addVal(key, `<plurals name="${name}"><item quantity="other">%s</item></plurals>`); continue; }
     if (r.type.endsWith("array")) {
-      if (definedInProject.has(key)) { skipped.push(key); continue; } // 项目已定义，不补桩
       addVal(key, `<${r.type} name="${name}" />`); continue;
     }
-    if (definedInProject.has(key)) { skipped.push(key); continue; } // M474：其它 values 类型同理，已定义不补
 
     if (r.type === "drawable" || r.type === "mipmap") {
       const p = `drawable/${name}.xml`;

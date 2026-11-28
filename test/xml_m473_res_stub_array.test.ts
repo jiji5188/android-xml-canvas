@@ -43,6 +43,31 @@ describe("M473 res-refs: 项目已定义纯 <array> 不被误判缺失（aapt2 �
     expect(miss.map((m) => m.type + "/" + m.name)).not.toContain("array/scan_period_entries");
   });
 
+  it("M475 变体目录：values-night 已定义同名 → 默认配置补桩不撞（限定符隔离）", () => {
+    // 项目只有 values-night 定义过，默认 values 没定义 → 默认补桩是安全的（aapt2 分配置存）
+    const nightXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="msg">n</string>
+</resources>`;
+    const files = [rf("values-night/msg.xml", nightXml), rf("layout/main.xml", `<FrameLayout/>`)];
+    const r = stubMissingRefs(files, [{ type: "string", name: "msg" }]);
+    // values-night 有 msg，但桩写进默认 values/axv_stub_ids.xml（空配置）→ aapt2 里是不同配置，不撞
+    // 所以默认补桩 OK（这里验证：qualifier=night 的 msg 不会阻止默认 string:msg: 补桩）
+    expect(r.stubbed).toContain("string/msg");
+  });
+
+  it("M475 默认 values 已定义 → 不补桩", () => {
+    const defXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="msg">d</string>
+</resources>`;
+    const files = [rf("values/msg.xml", defXml), rf("layout/main.xml", `<FrameLayout/>`)];
+    const r = stubMissingRefs(files, [{ type: "string", name: "msg" }]);
+    // 默认配置已有 → skip，不补
+    expect(r.skipped).toContain("string/msg");
+    const stub = r.files.find((f) => f.path === "values/axv_stub_ids.xml");
+    expect(stub?.text ?? "").not.toContain("<string name=\"msg\"");
+  });
   it("M474 双保险：即使索引漏判（missing 里带 array）+ 项目 values 已有定义 → stubMissingRefs 不补桩", () => {
     const valuesXml = `<?xml version="1.0" encoding="utf-8"?>
 <resources>

@@ -26,6 +26,12 @@ const VALUE_TYPES = new Set([
   "fraction",
 ]);
 
+/** M476：aapt2 里 string-array / integer-array / array 都是 array 资源类型，
+ *  引用 @array/x 和定义 <string-array name="x"> 必须归一到同一 key，否则误判缺失并补桩 → 撞值。 */
+export function canonResType(t: string): string {
+  return t === "string-array" || t === "integer-array" ? "array" : t;
+}
+
 export function refsIn(text: string): { type: string; name: string }[] {
   // 口径统一在 res-ref.ts（与 xml-res-check 共用一份）
   return resRefsIn(text).map((r) => ({ type: r.type, name: stripResExt(r.name) }));
@@ -78,7 +84,7 @@ export function definedValueKeys(xml: string): Set<string> {
   while ((m = re.exec(xml)) !== null) {
     const head = m[0].slice(0, m[0].indexOf(">") + 1);
     const name = (head.match(/\bname\s*=\s*"([^"]+)"/) || [])[1];
-    if (name) out.add(`${m[1]}/${name}`);
+    if (name) out.add(`${canonResType(m[1])}/${name}`);
   }
   return out;
 }
@@ -269,7 +275,7 @@ export async function collectProjectRes(
         valuesCache.set(rel, text || null);
         const re = /<(string|color|dimen|style|integer|bool|fraction|array|string-array|integer-array|plurals)\b[^>]*?\bname="([^"]+)"/g;
         let m: RegExpExecArray | null;
-        while ((m = re.exec(text)) !== null) valuesIndex.set(`${m[1]}/${m[2]}`, `${dir}/${it.name}`);
+        while ((m = re.exec(text)) !== null) valuesIndex.set(`${canonResType(m[1])}/${m[2]}`, `${dir}/${it.name}`);
       }
     }
   };
@@ -330,7 +336,7 @@ export async function collectProjectRes(
   while (queue.length > 0 && added < budget) {
     const next: { type: string; name: string }[] = [];
     for (const ref of queue) {
-      const key = `${ref.type}/${ref.name}`;
+      const key = `${canonResType(ref.type)}/${ref.name}`;
       if (seenRef.has(key)) continue;
       seenRef.add(key);
       if (defs.has(key)) continue;

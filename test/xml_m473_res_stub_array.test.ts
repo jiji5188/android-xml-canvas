@@ -19,9 +19,9 @@ describe("M473 res-refs: 项目已定义纯 <array> 不被误判缺失（aapt2 �
   <string-array name="period_labels"><item>a</item></string-array>
 </resources>`;
     const idx = buildResNameIndex(["values/arrays.xml"], { "values/arrays.xml": valuesXml });
-    // 纯 array 名应被收录
+    // M476 类型归一：aapt2 里 string-array/integer-array/array 同为 array，索引统一按 array 键
     expect(idx.get("array")?.has("scan_period_entries")).toBe(true);
-    expect(idx.get("string-array")?.has("period_labels")).toBe(true);
+    expect(idx.get("array")?.has("period_labels")).toBe(true);
   });
 
   it("项目已定义 scan_period_entries → 不再误判缺失、不补桩", () => {

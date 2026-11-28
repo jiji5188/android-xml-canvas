@@ -3,6 +3,11 @@
 // 只做「读」：扫 Java 源码里 `R.(type).name` 的引用，跟 res/ 文件名/values 资源名比对，
 // 缺的列出来提前告警（不阻断打包，因为资源可能来自 aar/内置插件）。
 
+/** M476：aapt2 里 string-array / integer-array / array 同为 array 类型，key 必须归一。 */
+function canonType(t: string): string {
+  return t === "string-array" || t === "integer-array" ? "array" : t;
+}
+
 /** 从 res/ 文件路径 + values/*.xml 内容，建一张 {resType → Set<name>} 表 */
 export function buildResNameIndex(
   resFileNames: string[], // 形如 "drawable/foo.png" / "values/strings.xml" / "layout/main.xml"
@@ -33,7 +38,7 @@ export function buildResNameIndex(
       const re = /<(array|string|color|dimen|style|string-array|integer-array|bool|integer|fraction|declare-styleable)\s+[^>]*name\s*=\s*"([^"]+)"/g;
       let mm;
       while ((mm = re.exec(text)) !== null) {
-        const tag = mm[1];
+        const tag = canonType(mm[1]);
         add(tag, mm[2]);
       }
       // M284：`<item type="id" name="x" />` 也是合法 id 声明（属性顺序不固定）
@@ -174,7 +179,7 @@ export function stubMissingRefs(
     const qualifier = (vm[1].replace(/^values/i, "").slice(1) || ""); // "" | "night" | "v21"
     let dm: RegExpExecArray | null;
     definedRe.lastIndex = 0;
-    while ((dm = definedRe.exec(f.text)) !== null) definedInProject.add(dm[1] + ":" + dm[2] + ":" + qualifier);
+    while ((dm = definedRe.exec(f.text)) !== null) definedInProject.add(canonType(dm[1]) + ":" + dm[2] + ":" + qualifier);
   }
 
   // 布局/菜单里用 @+id/ 声明过的 id 已在 res 中，不能再补 <item type="id">
@@ -205,7 +210,7 @@ export function stubMissingRefs(
 
     // M475 统一守卫：任何 values 类资源，项目默认配置已定义就不补桩（防 axv_stub 撞值）
     const isValueType = ["string","color","dimen","bool","integer","fraction","style","plurals"].includes(r.type) || r.type.endsWith("array") || r.type === "plurals" || r.type === "declare-styleable";
-    if (isValueType && definedInProject.has(r.type + ":" + name + ":")) { skipped.push(key); continue; }
+    if (isValueType && definedInProject.has(canonType(r.type) + ":" + name + ":")) { skipped.push(key); continue; }
 
     if (r.type === "id") {
       if (declaredIds.has(name)) { skipped.push(key); continue; }

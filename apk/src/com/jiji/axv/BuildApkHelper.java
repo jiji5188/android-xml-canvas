@@ -140,6 +140,30 @@ public class BuildApkHelper {
             //  旧 M350 的独立 overlay 方案在 appcompat + material 同存时撞 styleable 结构冲突。
             File aarMerged = mergeAarResTree(libs, root, log);
 
+            // M479：aar 资源与项目 res 撞值预检（values 同名不同值 → aapt2 link 报 conflicting value）
+            // 只查 values 类资源（string/color/dimen/style/array 等）；drawable/layout 等目录型资源 aapt2 允许 overlay 覆盖不算撞
+            if (aarMerged != null) {
+                java.util.Set<String> aarKeys = collectValuesKeys(aarMerged);
+                java.util.Set<String> projKeys = collectValuesKeys(resDir);
+                java.util.List<String> conflicts = new java.util.ArrayList<>();
+                for (String k : aarKeys) {
+                    if (projKeys.contains(k)) conflicts.add(k);
+                }
+                if (!conflicts.isEmpty()) {
+                    StringBuilder cb = new StringBuilder();
+                    cb.append("aar 资源与项目 res 撞值（同名 values 资源）：");
+                    for (int c = 0; c < conflicts.size(); c++) {
+                        if (c > 0) cb.append("、");
+                        cb.append(conflicts.get(c));
+                    }
+                    cb.append("\n→ 删项目里这些资源的定义，或换 aar 版本避开同名；");
+                    cb.append("aar 里的是库默认值，项目里的是你自定义的，两边同名 aapt2 必报 conflicting value\n");
+                    log.append(cb);
+                    step = "link";
+                    return jsonFail("aar_res_conflict", log);
+                }
+            }
+
             File man = new File(root, "AndroidManifest.xml");
             // M262：优先用项目里的 AndroidManifest.xml 原文（aapt2 link 会直接读它，不再合成只含 ShellActivity 的清单）。
             // M263：项目清单缺 package 属性时自动补上（aapt2 正规清单必需，否则报 warning/error）。
@@ -1616,6 +1640,36 @@ public class BuildApkHelper {
 
     private void dumpLayoutHeads(File resDir, StringBuilder log) {
         // 诊断：aapt2 compile 失败时打印 layout 文件头
+    }
+
+    /** M479：扫 values 目录，收集所有 values 资源 key（type/name，跟 web 侧 definedValueKeys 同逻辑）。
+     *  正则与 res-collect.ts 的 VALUE_ELEM_RE 对齐（长名在前防 string-array 被吞成 string）。 */
+    private static java.util.Set<String> collectValuesKeys(File valuesRoot) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (valuesRoot == null || !valuesRoot.isDirectory()) return out;
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                "<((?:string-array|integer-array|plurals|string|color|dimen|style|integer|bool|fraction|array))\\b[^>]*?name\\s*=\\s*\"([^\"]+)\"", java.util.regex.Pattern.CASE_INSENSITIVE);
+        walkValuesFiles(valuesRoot, out, p);
+        return out;
+    }
+
+    private static void walkValuesFiles(File dir, java.util.Set<String> out, java.util.regex.Pattern p) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                String name = f.getName().toLowerCase();
+                if (name.startsWith("values")) walkValuesFiles(f, out, p);
+            } else if (f.getName().toLowerCase().endsWith(".xml")) {
+                try {
+                    String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+                    java.util.regex.Matcher m = p.matcher(text);
+                    while (m.find()) {
+                        out.add(m.group(1).toLowerCase() + "/" + m.group(2));
+                    }
+                } catch (Throwable ignored) { /* 读不了就跳过，不误判 */ }
+            }
+        }
     }
 
     private static String jsonFail(String step, StringBuilder log) {

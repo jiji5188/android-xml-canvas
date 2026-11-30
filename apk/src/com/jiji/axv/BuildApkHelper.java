@@ -285,13 +285,9 @@ public class BuildApkHelper {
             if (c2 != 0) return jsonFail("link", log);
             if (!unsigned.isFile()) return jsonFail("link", log);
 
-            // M480：扫 aar 合并资源表的资源名（按类型），用于给多包 R.java 补 aar 资源段。
-            // aapt2 link 出的 R.java 只含项目 res 的资源（aar 资源被 aapt2 内部引用，不在 app R 里），
-            // 但项目代码引用 aar 资源（R.id.abc_* / R.color.*）时这些名字必须在 R.java 里。值直接用 aapt2 真 ID。
-            final java.util.Map<String, String> aarResourceTable = scanAarResourceTable(aarMerged);
-            if (!aarResourceTable.isEmpty()) {
-                log.append("aar 资源表 ").append(aarResourceTable.size()).append(" 类，已并入多包 R.java\n");
-            }
+            // M482：aapt2 dump resources → 真 ID 表（含 aar 资源，ID 与运行时一致），用于给各包 R.java 补全
+            final java.util.Map<String, java.util.LinkedHashMap<String, String>> resTable =
+                    dumpResourceTable(bin, root, unsigned, log);
 
             // M272：项目可能多个包都引用 R（改包名改一半 / 反编译工程多包共存）。
             // aapt2 只生成 --custom-package 对应的那一个 R.java → 其余包 import xxx.R 全报错。
@@ -322,37 +318,23 @@ public class BuildApkHelper {
                     if (made > 0) log.append("R.java 复制到 ").append(made).append(" 个额外包（多包引用 R）\n");
                 }
             }
-            // M480：aar 资源表扫进每个包的真 R.java（项目代码引用 aar 资源时 R.xxx.yyy 才能编译过）。
-            // 只处理 rPackages 里 JS 已确认有引用的包：扫这些包的 R.java 里引用了哪些 R.<type>，
-            // aar 资源表里有的类型才追加（类型内去重，值复用已有 0x7fxxxx，不新增类型 → 不撞 aapt2 表）。
-            for (int i = 0; i < rPkgs.length(); i++) {
-                String ep = rPkgs.optString(i, "");
-                if (ep == null || ep.isEmpty() || ep.equals(pkg)) continue;
-                File epR = new File(genDir, ep.replace('.', '/') + "/R.java");
-                String epText = readUtf8(epR);
-                if (epText == null) epText = rText;
-                if (epText == null) continue;
-                java.util.regex.Matcher tm = java.util.regex.Pattern
-                        .compile("(?m)^\\s*public static final class\\s+(\\w+)\\s*\\{\\s*\\}")
-                        .matcher(epText);
-                boolean patched = false;
-                while (tm.find()) {
-                    String type = tm.group(1);
-                    String aarBlock = aarResourceTable.get(type);
-                    if (aarBlock == null || aarBlock.isEmpty()) continue;
-                    int brace = epText.indexOf(tm.group(0));
-                    if (brace < 0) continue;
-                    String insert = aarBlock + "\n    ";
-                    String merged = epText.substring(0, brace + tm.group(0).length() - 1)
-                            + insert + epText.substring(brace + tm.group(0).length() - 1);
-                    epText = merged;
-                    patched = true;
+            // M482：所有 gen 目录下的 R.java 都补全（aapt2 出的只含项目 res 且部分类型为空；
+            //  aar 资源名的真 ID 只能从 dump 表里拿）。已存在的名字跳过，不覆盖。
+            java.util.List<String> allR = new java.util.ArrayList<>();
+            walkJava(genDir, allR);
+            int rPatched = 0;
+            for (String rp : allR) {
+                if (!(rp.endsWith("/R.java") || rp.endsWith("\\R.java"))) continue;
+                File rf = new File(rp);
+                String t = readUtf8(rf);
+                if (t == null) continue;
+                String t2 = t;
+                for (java.util.Map.Entry<String, java.util.LinkedHashMap<String, String>> e : resTable.entrySet()) {
+                    t2 = patchRText(t2, e.getKey(), e.getValue());
                 }
-                if (patched) {
-                    writeUtf8(epR, epText);
-                    log.append(ep + ".R 补入 aar 资源段（R.id/R.color 等，值取 aapt2 真 ID）\n");
-                }
+                if (!t2.equals(t)) { writeUtf8(rf, t2); rPatched++; }
             }
+            if (rPatched > 0) log.append("R.java 补全（真 ID）：").append(rPatched).append(" 份\n");
 
             step = "pack";
             File packed = new File(outputsDir, "apk/packed.apk");
@@ -1693,75 +1675,101 @@ public class BuildApkHelper {
         // 诊断：aapt2 compile 失败时打印 layout 文件头
     }
 
-    /** M480：扫 aar 合并资源表的资源名（按类型分组），用于给多包 R.java 补 aar 资源段。
-     *  返回 type → 「public static final int xxx = 0x7fNNNNNN;」块的拼接文本。
-     *  值用 0x7fxxxx 递增（跟 aapt2 同区间，编译期只需互不冲突，运行时资源查找走 aapt2 真表）。 */
-    private static java.util.Map<String, String> scanAarResourceTable(File aarMerged) {
-        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
-        if (aarMerged == null || !aarMerged.isDirectory()) return out;
-        java.util.Map<String, java.util.Set<String>> names = new java.util.LinkedHashMap<>();
-        int next = 0x7f0a0000; // 避开 aapt2 常用 0x7f01~0x7f09 区间，从 0x7f0a 起
-        walkResNames(aarMerged, names);
-        for (java.util.Map.Entry<String, java.util.Set<String>> e : names.entrySet()) {
-            StringBuilder sb = new StringBuilder();
-            for (String n : e.getValue()) {
-                if (!java.util.regex.Pattern.matches("[A-Za-z_$][A-Za-z0-9_]*", n)) continue;
-                sb.append("        public static final int ").append(n)
-                        .append(" = 0x").append(Integer.toHexString(next++)).append(";\n");
+    /** M482：aapt2 dump resources → 类型 → 「资源名 = 真 ID」。含 aar 资源，ID 与运行时一致。
+     *  格式：`type attr id=0x01` / `resource 0x7f010000 pkg:attr/alpha`（版本差异都兜住）。 */
+    private static java.util.Map<String, java.util.LinkedHashMap<String, String>> dumpResourceTable(
+            File bin, File cwd, File apk, StringBuilder log) {
+        java.util.Map<String, java.util.LinkedHashMap<String, String>> out = new java.util.LinkedHashMap<>();
+        try {
+            ProcessBuilder pb = new ProcessBuilder();
+            pb.command().add(bin.getAbsolutePath());
+            pb.command().add("dump");
+            pb.command().add("resources");
+            pb.command().add(apk.getAbsolutePath());
+            pb.directory(cwd);
+            pb.redirectErrorStream(true);
+            Process pr = pb.start();
+            byte[] raw = readAll(pr.getInputStream());
+            int code = pr.waitFor();
+            if (code != 0) {
+                log.append("aapt2 dump resources exit=").append(code).append("（跳过 R 补全）\n");
+                return out;
             }
-            if (sb.length() > 0) out.put(e.getKey(), sb.toString().trim());
+            String text = new String(raw, StandardCharsets.UTF_8);
+            java.util.regex.Pattern tp = java.util.regex.Pattern.compile("^\\s*type\\s+(\\w+)\\s+id=");
+            java.util.regex.Pattern rp = java.util.regex.Pattern.compile("^\\s*resource\\s+0x([0-9a-fA-F]+)\\s+(\\S+)");
+            String cur = null;
+            int total = 0;
+            for (String line : text.split("\n")) {
+                java.util.regex.Matcher tm = tp.matcher(line);
+                if (tm.find()) { cur = tm.group(1); continue; }
+                if (cur == null) continue;
+                java.util.regex.Matcher rm = rp.matcher(line);
+                if (!rm.find()) continue;
+                String name = rm.group(2);
+                int slash = name.lastIndexOf('/');
+                if (slash >= 0) name = name.substring(slash + 1);
+                if (!java.util.regex.Pattern.matches("[A-Za-z_$][A-Za-z0-9_]*", name)) continue;
+                java.util.LinkedHashMap<String, String> m = out.get(cur);
+                if (m == null) { m = new java.util.LinkedHashMap<>(); out.put(cur, m); }
+                if (!m.containsKey(name)) { m.put(name, "0x" + rm.group(1)); total++; }
+            }
+            log.append("aapt2 dump resources：").append(out.size()).append(" 类 / ")
+                    .append(total).append(" 个资源 ID\n");
+        } catch (Throwable t) {
+            log.append("aapt2 dump resources 失败（跳过 R 补全）：")
+                    .append(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()).append("\n");
         }
         return out;
     }
 
-    /** M480：遍历 res 目录树，收集资源名（drawable/layout/values 各类型） */
-    private static void walkResNames(File dir, java.util.Map<String, java.util.Set<String>> out) {
-        File[] files = dir.listFiles();
-        if (files == null) return;
-        for (File f : files) {
-            if (f.isDirectory()) {
-                String name = f.getName().toLowerCase();
-                // values 类：从 XML 提资源名
-                if (name.startsWith("values")) {
-                    collectValuesNames(f, out);
-                } else {
-                    // drawable/layout/mipmap/menu 等：文件名即资源名（去扩展名）
-                    walkDirResFiles(f, out);
-                }
+    /** M482：给 R.java 文本补 type 段——已存在的名字跳过；type 不存在则在 R 类末尾新建内部类。 */
+    private static String patchRText(String text, String type, java.util.Map<String, String> entries) {
+        if (text == null || entries == null || entries.isEmpty()) return text;
+        String marker = "public static final class " + type + " {";
+        int at = text.indexOf(marker);
+        if (at >= 0) {
+            int open = at + marker.length() - 1;
+            int close = matchBrace(text, open);
+            if (close < 0) return text;
+            String body = text.substring(open + 1, close);
+            java.util.Set<String> existing = new java.util.HashSet<>();
+            java.util.regex.Matcher em = java.util.regex.Pattern
+                    .compile("\\bint\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=")
+                    .matcher(body);
+            while (em.find()) existing.add(em.group(1));
+            StringBuilder add = new StringBuilder();
+            for (java.util.Map.Entry<String, String> e : entries.entrySet()) {
+                if (existing.contains(e.getKey())) continue;
+                add.append("        public static final int ").append(e.getKey())
+                        .append(" = ").append(e.getValue()).append(";\n");
             }
+            if (add.length() == 0) return text;
+            return text.substring(0, close) + add + text.substring(close);
         }
+        int last = text.lastIndexOf('}');
+        if (last < 0) return text;
+        StringBuilder add = new StringBuilder();
+        add.append("    public static final class ").append(type).append(" {\n");
+        for (java.util.Map.Entry<String, String> e : entries.entrySet()) {
+            add.append("        public static final int ").append(e.getKey())
+                    .append(" = ").append(e.getValue()).append(";\n");
+        }
+        add.append("    }\n");
+        return text.substring(0, last) + add + text.substring(last);
     }
 
-    private static void walkDirResFiles(File dir, java.util.Map<String, java.util.Set<String>> out) {
-        File[] files = dir.listFiles();
-        if (files == null) return;
-        for (File f : files) {
-            if (f.isDirectory()) { walkDirResFiles(f, out); continue; }
-            String n = f.getName();
-            int dot = n.lastIndexOf('.');
-            String resName = dot > 0 ? n.substring(0, dot) : n;
-            if (resName.startsWith("$") || resName.isEmpty()) continue;
-            String type = dir.getName().toLowerCase().replaceAll("-[a-z]+$", ""); // 去掉 -night/-land 等限定符
-            out.computeIfAbsent(type, k -> new java.util.LinkedHashSet<>()).add(resName);
-        }
-    }
-
-    private static void collectValuesNames(File valuesFile, java.util.Map<String, java.util.Set<String>> out) {
-        try {
-            String text = readUtf8(valuesFile);
-            if (text == null) return;
-            java.util.regex.Pattern p = java.util.regex.Pattern.compile(
-                    "<((?:string-array|integer-array|plurals|string|color|dimen|style|integer|bool|fraction|array))\\b[^>]*?name\\s*=\\s*\"([^\"]+)\"",
-                    java.util.regex.Pattern.CASE_INSENSITIVE);
-            java.util.regex.Matcher m = p.matcher(text);
-            while (m.find()) {
-                String type = m.group(1).toLowerCase();
-                // string-array/integer-array → array
-                if (type.equals("string-array") || type.equals("integer-array")) type = "array";
-                String name = m.group(2);
-                out.computeIfAbsent(type, k -> new java.util.LinkedHashSet<>()).add(name);
+    private static int matchBrace(String s, int openIdx) {
+        int depth = 0;
+        for (int i = openIdx; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) return i;
             }
-        } catch (Throwable ignored) { }
+        }
+        return -1;
     }
 
     /** M479：扫 values 目录，收集所有 values 资源 key（type/name，跟 web 侧 definedValueKeys 同逻辑）。

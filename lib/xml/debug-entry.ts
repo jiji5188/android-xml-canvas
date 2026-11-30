@@ -116,3 +116,21 @@ export function genRJavaText(table: ResourceTable, pkg: string, sources?: { code
   lines.push("}");
   return lines.join("\n") + "\n";
 }
+
+/**
+ * 合成 BuildConfig.java（设备端 ECJ 编译时注入，与 R.java 同待遇）。
+ * 从 gradle 的 versionCode/versionName 读值，读不到就默认 1 / "1.0"。
+ * 只暴露 VERSION_NAME / VERSION_CODE / DEBUG（恒 true，axv 是调试包）。
+ */
+export function genBuildConfigText(pkg: string, versionCode: number, versionName: string): string {
+  return [
+    "package " + (pkg || "com.axv.app") + ";",
+    "",
+    "public final class BuildConfig {",
+    "    public static final boolean DEBUG = true;",
+    "    public static final String VERSION_NAME = \"" + versionName + "\";",
+    "    public static final int VERSION_CODE = " + versionCode + ";",
+    "}",
+    "",
+  ].join("\n");
+}

@@ -13,7 +13,7 @@ import { packageOf } from "@/lib/xml/new-project";
 import { projectSaveRoot, readAppGradle } from "@/lib/xml/project-save";
 import { parseGradlePackage } from "@/lib/xml/project-info";
 import { nativeBridge } from "@/lib/xml/native-save";
-import { entryCandidates, genRJavaText } from "@/lib/xml/debug-entry";
+import { entryCandidates, genRJavaText, genBuildConfigText } from "@/lib/xml/debug-entry";
 import type { ResourceTable } from "@/lib/xml/types";
 import { t as tt } from "@/lib/i18n-src";
 
@@ -109,11 +109,16 @@ export function useDebugRun(deps: UseDebugRunDeps): UseDebugRunReturn {
         libNotes.push(...(libsRes.notes || []));
         const sharedLibs = await collectSharedLibs(libNotes);
         const allLibs = [...(Array.isArray(sharedLibs) ? sharedLibs : []), ...(Array.isArray(libsRes?.libs) ? libsRes.libs : [])];
-        // 5) 生成 R.java（代码引用 R 时）
+        // 5) 生成 R.java（代码引用 R 时）+ BuildConfig.java（无条件，设备端 ECJ 需要）
         const codeRefsR = javaSources.some((j) => /\bR\.(id|string|color|dimen|drawable|style|array|attr|layout)\./.test(j.code));
+        const vcMatch = gradleText.match(/versionCode\s*[=:]?\s*["']?(\d+)["']?/);
+        const vnMatch = gradleText.match(/versionName\s*[=:]?\s*["']([^"']+)["']/);
+        const versionCode = vcMatch ? Number(vcMatch[1]) : 1;
+        const versionName = vnMatch ? vnMatch[1] : "1.0";
+        const buildConfigSrc = { path: "BuildConfig.java", code: genBuildConfigText(pkg, versionCode, versionName) };
         const finalSources = codeRefsR
-          ? [...javaSources, { path: "R.java", code: genRJavaText(resources, pkg, javaSources) }]
-          : javaSources;
+          ? [...javaSources, { path: "R.java", code: genRJavaText(resources, pkg, javaSources) }, buildConfigSrc]
+          : [...javaSources, buildConfigSrc];
         // 6) 设备端编译成 dex
         setExportNote(tt("正在设备端编译（ECJ+D8）…"));
         const comp = await androidJavaToolchain.compileDex({

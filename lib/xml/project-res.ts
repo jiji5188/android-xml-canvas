@@ -15,7 +15,7 @@ import { refsIn } from "./res-collect";
 import { mergeValuesFragments, valuesKeys } from "./values-merge";
 
 const IMG_EXT = /\.(png|webp|jpe?g|gif|bmp)$/i;
-const MAX_READS = 420;
+const MAX_READS = 800; // M477c：420→800，大项目（退件系统 14 个 res 目录）全量索引放不下会截断 → R 表残缺误报
 const MAX_IMAGE_BYTES = 1_500_000;
 
 /** 空壳 File：buildResourceExtras 只用到 text()（图片我们自己转 dataURL） */
@@ -257,7 +257,7 @@ export async function loadProjectResIndex(
   //  单个布局文本通常 2~10KB，限制数量避免打爆内存。
   const layoutDirs = dirs.filter((d) => /^layout(-|$)/.test(d));
   let layoutsRead = 0;
-  const MAX_LAYOUTS = 120;
+  const MAX_LAYOUTS = 300; // M477c：120→300，大项目布局数超限会被截断 → R.layout 候选缺失/误报
   for (const d of layoutDirs) {
     for (const rel of await listDir(io, resRel, d)) {
       if (!/\.xml$/i.test(rel)) continue;
@@ -276,7 +276,7 @@ export async function loadProjectResIndex(
   //  @+id（如 nav_home）常定义在 res/menu/*.xml，以前只扫 layout 导致 R.id 误报
   const idDirs = dirs.filter((d) => /^(menu|navigation|xml)(-|$)/.test(d));
   let idReads = 0;
-  const MAX_ID_DIRS = 40;
+  const MAX_ID_DIRS = 100; // M477c：40→100，menu/navigation/xml 多时 @+id 收集不全 → R.id 误报
   for (const d of idDirs) {
     for (const rel of await listDir(io, resRel, d)) {
       if (!/\.xml$/i.test(rel)) continue;

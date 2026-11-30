@@ -137,7 +137,6 @@ import {
 import {
   findMainLayout,
   fileOpsCtxOf,
-  nativeProjectSource,
   projectSourceFromWorkspaceItem,
   readProjectMeta,
   readProjectMetaNative,
@@ -234,7 +233,7 @@ import {
   wrapSiblings,
   canUnwrap,
 } from "@/lib/xml/clip";
-import { LS_KEY_XML, LS_KEY_RES, LS_KEY_ICONS, LS_KEY_PROJECT, LS_KEY_LAST_FILE, LS_KEY_SAMPLE, lsGet, lsSet, lsGetJson, lsSetJson } from "@/lib/xml/storage";
+import { LS_KEY_XML, LS_KEY_RES, LS_KEY_ICONS, LS_KEY_PROJECT, LS_KEY_SAMPLE, lsGet, lsSet, lsSetJson } from "@/lib/xml/storage";
 import { readLastRel, writeLastRel } from "@/lib/xml/last-rel";
 import { SAMPLES } from "@/lib/xml/samples";
 
@@ -253,6 +252,7 @@ import { useXmlProjectState } from "./use-xml-project";
 import { useXmlProjectFns } from "./use-xml-project-fns";
 import { useIconShapeActions } from "./use-icon-shape-actions";
 import { useResEditors } from "./use-res-editors";
+import { useLastFileRestore } from "./use-last-file-restore";
 import { useSelectionOps } from "./use-selection-ops";
 import { useLints } from "./use-lints";
 import { useCanvasOps } from "./use-canvas-ops";
@@ -967,6 +967,8 @@ const allDrawableNames = useMemo(() => {
     };
   }, [isJavaFile, aiFileIo, projRootKey, projectRev]);
 
+  // M477b：项目 res 全量索引是否就绪（未就绪时 lint 跳过 R.id/R.layout 检查，避免部分数据误报）
+  const [resFullReady, setResFullReady] = useState(false);
   // M159：打开文件就把它引用的项目资源读进来（values + @drawable 递归 → 再后台扫全套）
   // M194：Java/Kotlin 文件（codeOnly）也要扫 —— javaResEnv 靠它查 R.layout.X / R.string.X 是否真存在
   // 否则「R.layout.activity_main 不存在」对磁盘上真实存在的布局是误报（以前只扫非 code 文档）
@@ -983,6 +985,7 @@ const allDrawableNames = useMemo(() => {
         const full = await loadProjectResIndexCached(aiFileIo, openRel);
         if (cancelled || !full) return;
         setResExtras((prev) => mergeProjectExtras(prev, full) ?? full);
+        setResFullReady(true); // M477b：全量索引到位，R 检查从此启用
       } catch {
         /* 资源拿不到不影响编辑，预览按已有资源降级 */
       }
@@ -1167,7 +1170,7 @@ const allDrawableNames = useMemo(() => {
     lintSrc, setLintSrc, lints, lintErrCount, onCodeCursorLine, doFixOne,
   } = useLints(() => ({
     xml, resExtras, parsedXml, flushXml, currentXml, setXmlAndTrackRef,
-    generatedDrawables, sampleValues,
+    generatedDrawables, sampleValues, resFullReady,
     docKind, codeOnly, isJavaFile, isKotlinLike, codeFileName,
     openRel, saveOrigin, currentFile, projMethods, lexRef, lexRev,
     setCodeCursor, treeRoot, selectedPath, setSelectedPath, fromCodeRef,
@@ -1296,22 +1299,9 @@ const allDrawableNames = useMemo(() => {
     activeProjectRef.current = activeProject;
   }, [activeProject]);
 
-    /* M144：启动时恢复上次打开的项目+文件（仅 native：有绝对路径才能不经用户手势直读）。
-   * 网页端目录句柄拿不到，只能让用户重新选项目，这里静默跳过。 */
-  const lastFileRestored = useRef(false);
-  useEffect(() => {
-    if (lastFileRestored.current) return;
-    lastFileRestored.current = true;
-    const rec = lsGetJson<{ dirPath?: string | null; rootPath?: string | null; project?: string; rel?: string }>(
-      LS_KEY_LAST_FILE,
-    );
-    if (!rec?.rel || !rec.dirPath) return;
-    const src = nativeProjectSource(rec.project || "", [], rec.dirPath);
-    void activateProject(
-      { name: rec.project || "", source: src, dirPath: rec.dirPath ?? undefined, rootPath: rec.rootPath ?? undefined },
-      rec.rel,
-    );
-  }, [activateProject]);
+    /* M144：启动时恢复上次打开的项目+文件（仅 native）→ M477a 拆到 components/use-last-file-restore.ts
+   * （含「带 initialProject 进去就不恢复」的竞态修复；M408 行数护栏） */
+  useLastFileRestore(initialProject, activateProject);
 
   /** M24/M31i：新建项目 —— 应用内建一个带 activity_main.xml 的项目，
    *  并在工作目录里直接落盘完整 Android 工程结构：项目名/app/src/main/...

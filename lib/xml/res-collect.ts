@@ -75,7 +75,10 @@ export interface CollectResult {
  * 也会一起带去真机，同名资源会被 aapt2 判 duplicate。这里按「项目优先」去重，
  * 只保留项目里没有的定义；全被覆盖就整份文件丢掉。 */
 const VALUE_ELEM_RE =
-  /<(string|color|dimen|style|integer|bool|fraction|plurals|array|string-array|integer-array)\b[^>]*(?:\/>|>[\s\S]*?<\/\1>)/g;
+  // M477：交替分支必须长名在前（string-array/integer-array 在 string/integer 之前），
+  // 否则 <string-array …> 会先命中 <string 分支，\1 的 </string> 一路懒匹配到后面
+  // 某个 <string> 的闭标签，把整个 array 吞成错类型 key（definedValueKeys/dedupeValuesFiles 全中招）
+  /<(string-array|integer-array|plurals|string|color|dimen|style|integer|bool|fraction|array)\b[^>]*(?:\/>|>[\s\S]*?<\/\1>)/g;
 
 export function definedValueKeys(xml: string): Set<string> {
   const out = new Set<string>();
@@ -478,6 +481,19 @@ export async function collectProjectRes(
     const plusId = /@\+id\/([A-Za-z0-9_]+)/g;
     let pm: RegExpExecArray | null;
     while ((pm = plusId.exec(f.text)) !== null) defs.add(`id/${pm[1]}`);
+  }
+  // M477：出桩前以「最终清单」对账——凡清单里已定义的资源一律不补桩。
+  // 增量 defs 登记会漏：values 文件来自 base/extras（上传 res、真机渲染 bundle）时登记循环直接跳过、
+  // reads>400 / 预算截断也会漏 → 误补桩 → 与清单内定义撞值（aapt2 conflicting value）。
+  // 对账对象就是 aapt2 实际收到的同一份 files，正确性有构造保证；与打包路径 stubMissingRefs 的
+  // 「从文件清单建索引」模式对齐。
+  {
+    const finalDefined = definedIn(files);
+    for (const f of files) {
+      if (!f.text || !/^values(-[^/]+)?\//i.test(f.path)) continue;
+      for (const k of definedValueKeys(f.text)) finalDefined.add(k);
+    }
+    for (const k of finalDefined) defs.add(k);
   }
   for (const key of [...missing]) if (defs.has(key)) missing.delete(key);
 

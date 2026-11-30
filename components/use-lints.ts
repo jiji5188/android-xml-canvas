@@ -29,6 +29,8 @@ export interface LintsDeps {
   // E（编辑核心共享）
   xml: string;
   resExtras: ResourceExtras | null;
+  /** M477b：项目 res 全量索引是否已就绪（false = 只有部分数据，R 检查跳过；undefined 按就绪处理） */
+  resFullReady?: boolean;
   parsedXml: string; // useDeferredValue(xml)
   flushXml: () => void;
   currentXml: () => string;
@@ -159,6 +161,8 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
       if (D.isJavaFile) {
         out = lintJava(lintSrc, {
           isKotlin: D.isKotlinLike,
+          // M477b：全量索引未就绪时不查 R.id/R.<kind>/findViewById 类型（部分数据会误报）
+          resKnown: D.resFullReady !== false,
           // M177：把项目里真实存在的资源喂进去，R.id / R.layout / findViewById 类型才能真校验
           ids: javaResEnv.ids,
           res: {
@@ -212,7 +216,7 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
       return [] as LintIssue[];
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lintSrc, D.codeOnly, D.isJavaFile, D.isKotlinLike, D.codeFileName, D.openRel, D.saveOrigin?.name, D.currentFile?.name, xmlResSig, D.projMethods, D.lexRev]);
+  }, [lintSrc, D.codeOnly, D.isJavaFile, D.isKotlinLike, D.codeFileName, D.openRel, D.saveOrigin?.name, D.currentFile?.name, xmlResSig, D.projMethods, D.lexRev, D.resFullReady]);
 
   /** M22：能渲染但有结构错误时，画布上给一条可跳转的提示（不阻断预览） */
   const lintErrCount = useMemo(() => {

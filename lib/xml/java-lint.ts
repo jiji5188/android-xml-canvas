@@ -75,6 +75,9 @@ export interface JavaLintOpts {
   knownMethods?: Iterable<string>;
   /** M454：SDK 真方法名（词库 allMethodNames）——真方法不报拼写错（getItemAtPosition 这类） */
   sdkMethods?: Iterable<string>;
+  /** M477b：项目 res 全量索引是否就绪。false = 资源集合可能只是部分数据，
+   *  R.id / R.<kind> / findViewById 类型检查全部跳过（宁漏报不误报）；缺省按就绪处理 */
+  resKnown?: boolean;
 }
 
 /** 常见类的简单名 → 所在包。只列高频、几乎不会同名冲突的。 */
@@ -425,9 +428,12 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
     }
   }
 
+  // M477b：resKnown=false = 项目 res 全量索引未就绪（可能只有部分数据）——
+  // R.id / R.<kind> / findViewById 类型检查全部跳过，宁漏报不误报；全量到位后自动恢复。
+  const resKnown = opts.resKnown !== false;
   // 3) R.id.xxx 是否真存在
   const ids = opts.ids ? new Set(Array.from(opts.ids)) : null;
-  if (ids && ids.size) {
+  if (resKnown && ids && ids.size) {
     const seen = new Set<string>();
     for (const m of masked.code.matchAll(/\bR\s*\.\s*id\s*\.\s*([A-Za-z_]\w*)/g)) {
       const name = m[1];
@@ -465,6 +471,7 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
     style: "样式",
   };
   for (const kind of RES_KINDS) {
+    if (!resKnown) break;
     const given = opts.res?.[kind];
     if (!given) continue;
     const set = new Set(Array.from(given));
@@ -496,7 +503,7 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
 
   // 3c) M177:findViewById 的赋值类型与布局里的控件对不上
   const idTag = opts.idTag && Object.keys(opts.idTag).length ? opts.idTag : null;
-  if (idTag) {
+  if (resKnown && idTag) {
     for (const m of masked.code.matchAll(/\b([A-Z]\w*)\s+([a-z_]\w*)\s*=\s*(?:\([^()]*?\)\s*)?[\w.]*?findViewById\s*\(\s*R\s*\.\s*id\s*\.\s*([A-Za-z_]\w*)\s*\)/g)) {
       const declType = m[1];
       const idName = m[3];

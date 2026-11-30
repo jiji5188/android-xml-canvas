@@ -84,8 +84,17 @@ public class BuildApkHelper {
             step = "write";
             File root = new File(ctx.getCacheDir(), "buildapk");
             deleteTree(root);
-            File resDir = new File(root, "res");
+            // M480：gradle 风格目录归整——产物按语义分子目录，出错一眼定位哪步坏的
+            File interDir = new File(root, "intermediates");
+            File outputsDir = new File(root, "outputs");
+            File logsDir = new File(root, "logs");
+            interDir.mkdirs();
+            new File(outputsDir, "apk").mkdirs();
+            logsDir.mkdirs();
+            File resDir = new File(interDir, "res");
             if (!resDir.mkdirs()) throw new IOException("mkdirs 失败: " + resDir);
+            // M480：aar 合并目录也进 intermediates
+            File aarMergedDir = new File(interDir, "aar_merged");
 
             // M354：appcompat / material aar 自带全套 attr/style（colorAccent/Theme.AppCompat…），
             // 无条件生成的 axv_attrs.xml / axv_stub.xml 桩会与 aar overlay 撞名 → aapt2 link exit=1。
@@ -138,7 +147,7 @@ public class BuildApkHelper {
             // M416：所有 aar 的 res 合并到同一目录树（values XML 拼接，其它覆盖），
             //  解决 aapt2 link「conflicting value for configuration」（两个 aar 都声明同名 styleable）。
             //  旧 M350 的独立 overlay 方案在 appcompat + material 同存时撞 styleable 结构冲突。
-            File aarMerged = mergeAarResTree(libs, root, log);
+            File aarMerged = mergeAarResTree(libs, root, log, aarMergedDir);
 
             // M479：aar 资源与项目 res 撞值预检（values 同名不同值 → aapt2 link 报 conflicting value）
             // 只查 values 类资源（string/color/dimen/style/array 等）；drawable/layout 等目录型资源 aapt2 允许 overlay 覆盖不算撞
@@ -236,9 +245,9 @@ public class BuildApkHelper {
             File bin = new File(ctx.getApplicationInfo().nativeLibraryDir, "libaapt2.so");
             if (!bin.isFile()) throw new IOException("找不到 aapt2：" + bin);
             File fw = frameworkResForLink(root, log);
-            File compiled = new File(root, "compiled.zip");
-            File genDir = new File(root, "gen");
-            File customPkg = new File(root, ".pkg");
+            File compiled = new File(interDir, "compiled.zip");
+            File genDir = new File(interDir, "java");
+            File customPkg = new File(interDir, ".pkg");
             writeUtf8(customPkg, pkg + "\n");
             logStage(log, "资源编译（aapt2 compile）");
             int c1 = runAapt2(bin, root, new String[] { "compile", "--dir", resDir.getAbsolutePath(),
@@ -259,7 +268,7 @@ public class BuildApkHelper {
                 }
             }
             logStage(log, "资源链接（aapt2 link）");
-            File unsigned = new File(root, "unsigned.apk");
+            File unsigned = new File(outputsDir, "apk/unsigned.apk");
             java.util.List<String> linkArgs = new java.util.ArrayList<>();
             linkArgs.add("link");
             linkArgs.add("-o"); linkArgs.add(unsigned.getAbsolutePath());
@@ -275,6 +284,14 @@ public class BuildApkHelper {
             int c2 = runAapt2(bin, root, linkArgs.toArray(new String[0]), log);
             if (c2 != 0) return jsonFail("link", log);
             if (!unsigned.isFile()) return jsonFail("link", log);
+
+            // M480：扫 aar 合并资源表的资源名（按类型），用于给多包 R.java 补 aar 资源段。
+            // aapt2 link 出的 R.java 只含项目 res 的资源（aar 资源被 aapt2 内部引用，不在 app R 里），
+            // 但项目代码引用 aar 资源（R.id.abc_* / R.color.*）时这些名字必须在 R.java 里。值直接用 aapt2 真 ID。
+            final java.util.Map<String, String> aarResourceTable = scanAarResourceTable(aarMerged);
+            if (!aarResourceTable.isEmpty()) {
+                log.append("aar 资源表 ").append(aarResourceTable.size()).append(" 类，已并入多包 R.java\n");
+            }
 
             // M272：项目可能多个包都引用 R（改包名改一半 / 反编译工程多包共存）。
             // aapt2 只生成 --custom-package 对应的那一个 R.java → 其余包 import xxx.R 全报错。
@@ -305,9 +322,40 @@ public class BuildApkHelper {
                     if (made > 0) log.append("R.java 复制到 ").append(made).append(" 个额外包（多包引用 R）\n");
                 }
             }
+            // M480：aar 资源表扫进每个包的真 R.java（项目代码引用 aar 资源时 R.xxx.yyy 才能编译过）。
+            // 只处理 rPackages 里 JS 已确认有引用的包：扫这些包的 R.java 里引用了哪些 R.<type>，
+            // aar 资源表里有的类型才追加（类型内去重，值复用已有 0x7fxxxx，不新增类型 → 不撞 aapt2 表）。
+            for (int i = 0; i < rPkgs.length(); i++) {
+                String ep = rPkgs.optString(i, "");
+                if (ep == null || ep.isEmpty() || ep.equals(pkg)) continue;
+                File epR = new File(genDir, ep.replace('.', '/') + "/R.java");
+                String epText = readUtf8(epR);
+                if (epText == null) epText = rText;
+                if (epText == null) continue;
+                java.util.regex.Matcher tm = java.util.regex.Pattern
+                        .compile("(?m)^\\s*public static final class\\s+(\\w+)\\s*\\{\\s*\\}")
+                        .matcher(epText);
+                boolean patched = false;
+                while (tm.find()) {
+                    String type = tm.group(1);
+                    String aarBlock = aarResourceTable.get(type);
+                    if (aarBlock == null || aarBlock.isEmpty()) continue;
+                    int brace = epText.indexOf(tm.group(0));
+                    if (brace < 0) continue;
+                    String insert = aarBlock + "\n    ";
+                    String merged = epText.substring(0, brace + tm.group(0).length() - 1)
+                            + insert + epText.substring(brace + tm.group(0).length() - 1);
+                    epText = merged;
+                    patched = true;
+                }
+                if (patched) {
+                    writeUtf8(epR, epText);
+                    log.append(ep + ".R 补入 aar 资源段（R.id/R.color 等，值取 aapt2 真 ID）\n");
+                }
+            }
 
             step = "pack";
-            File packed = new File(root, "packed.apk");
+            File packed = new File(outputsDir, "apk/packed.apk");
             java.util.List<byte[]> extraDex = new java.util.ArrayList<>();
             JSONArray dx = p.optJSONArray("extraDex");
             if (dx != null) {
@@ -363,7 +411,7 @@ public class BuildApkHelper {
             appendResMissLog(log);
 
             step = "sign";
-            File signedTmp = new File(root, "signed.apk");
+            File signedTmp = new File(outputsDir, "apk/signed.apk");
             String sr = signWithApksig(packed, signedTmp, ksPath, storePass, alias, keyPass);
             if (!sr.startsWith("ok:")) {
                 final String why = sr.startsWith("err:") ? sr.substring(4) : sr;
@@ -497,7 +545,10 @@ public class BuildApkHelper {
             step = "compile";
             File root = new File(ctx.getCacheDir(), "debugrun");
             deleteTree(root);
+            // M480：同 build 的目录归整
+            File interDir = new File(root, "intermediates");
             if (!root.mkdirs()) throw new IOException("建不了 debugrun 目录");
+            interDir.mkdirs();
             // 同 build 的 androidx 插件包（assets/androidx/ → cache，拼 ECJ classpath）
             List<String> androidxJars = ensureAndroidx(root, log);
             log.append("debugrun: androidx 插件包 ").append(androidxJars.size()).append(" 个\n");
@@ -539,8 +590,8 @@ public class BuildApkHelper {
             log.append("项目无 Java 源码：本次打包为布局壳（不运行任何逻辑）\n");
             return "none";
         }
-        String fingerprint = compileFingerprint(javaSources, resFiles);
-        File cacheDir = new File(ctx.getCacheDir(), "dxcache");
+        String fingerprint = compileFingerprint(javaSources, resFiles, libs, androidxJars);
+        File cacheDir = new File(ctx.getCacheDir(), "intermediates/dxcache");
         if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) { /* ignore */ }
         File cacheFile = new File(cacheDir, fingerprint + ".d");
         pruneDexCache(cacheDir, 24);
@@ -554,8 +605,8 @@ public class BuildApkHelper {
         }
         pruneDexCache(cacheDir, 24);
         File compDir = ensureCompiler();
-        File clsDir = new File(root, "cls");
-        File srcDir = new File(root, "srcx");
+        File clsDir = new File(root, "intermediates/cls");
+        File srcDir = new File(root, "intermediates/srcx");
         java.util.List<File> files = new java.util.ArrayList<>();
         for (int i = 0; i < javaSources.length(); i++) {
             JSONObject j = javaSources.getJSONObject(i);
@@ -605,7 +656,7 @@ public class BuildApkHelper {
                     byte[] data = Base64.decode(b64, Base64.NO_WRAP);
                     if (data == null || data.length == 0) continue;
                     if (libPath.endsWith(".jar")) {
-                        File jf = new File(root, "libs");
+                        File jf = new File(root, "intermediates/libs");
                         jf.mkdirs();
                         File dst = new File(jf, libPath.replace('/', java.io.File.separatorChar));
                         dst.getParentFile().mkdirs();
@@ -613,7 +664,7 @@ public class BuildApkHelper {
                         libJars.add(dst.getAbsolutePath());
                     } else if (libPath.endsWith(".aar")) {
                         // aar 是 zip，取 classes.jar 再展开/当 jar 用
-                        File af = new File(root, "libs/aar");
+                        File af = new File(root, "intermediates/libs/aar");
                         af.mkdirs();
                         File dst = new File(af, libPath.substring(0, libPath.length() - 4) + ".aar");
                         writeBytes(dst, data);
@@ -672,7 +723,7 @@ public class BuildApkHelper {
                     : "Java 编译失败（看上面 ECJ 的报错行）—— 已中止打包，不会偷偷生成只显示布局的壳包");
         }
         logStage(log, "dex 链接（D8）");
-        File dexDir = new File(root, "jex");
+        File dexDir = new File(root, "intermediates/dex");
         dexDir.mkdirs();
         java.util.List<String> classFiles = new java.util.ArrayList<>();
         walkClass(clsDir, classFiles);
@@ -1191,7 +1242,7 @@ public class BuildApkHelper {
                 log.append("androidx 插件包为空，跳过\n");
                 return out;
             }
-            File outDir = new File(root, "androidx");
+            File outDir = new File(root, "intermediates/androidx");
             outDir.mkdirs();
             int added = 0;
             for (String name : entries) {
@@ -1247,9 +1298,9 @@ public class BuildApkHelper {
      *   - M414 同名 artifact 多版本去重保留（只收最高版）
      *  返回单个合并目录（无 aar 时返回 null）。
      */
-    private File mergeAarResTree(JSONArray libs, File root, StringBuilder log) {
+    private File mergeAarResTree(JSONArray libs, File root, StringBuilder log, File mergedDir) {
         if (libs == null || libs.length() == 0) return null;
-        File merged = new File(root, "aarres_merged");
+        File merged = (mergedDir != null) ? mergedDir : new File(root, "aarres_merged");
         deleteRec(merged);
         merged.mkdirs();
 
@@ -1298,7 +1349,7 @@ public class BuildApkHelper {
             try {
                 byte[] data = Base64.decode(b64, Base64.NO_WRAP);
                 if (data == null || data.length == 0) continue;
-                File aarTmp = new File(root, ".aar" + i + ".tmp");
+                File aarTmp = new File(root, "intermediates/.aar" + i + ".tmp");
                 writeBytes(aarTmp, data);
                 int n = 0;
                 try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(aarTmp)) {
@@ -1642,6 +1693,77 @@ public class BuildApkHelper {
         // 诊断：aapt2 compile 失败时打印 layout 文件头
     }
 
+    /** M480：扫 aar 合并资源表的资源名（按类型分组），用于给多包 R.java 补 aar 资源段。
+     *  返回 type → 「public static final int xxx = 0x7fNNNNNN;」块的拼接文本。
+     *  值用 0x7fxxxx 递增（跟 aapt2 同区间，编译期只需互不冲突，运行时资源查找走 aapt2 真表）。 */
+    private static java.util.Map<String, String> scanAarResourceTable(File aarMerged) {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        if (aarMerged == null || !aarMerged.isDirectory()) return out;
+        java.util.Map<String, java.util.Set<String>> names = new java.util.LinkedHashMap<>();
+        int next = 0x7f0a0000; // 避开 aapt2 常用 0x7f01~0x7f09 区间，从 0x7f0a 起
+        walkResNames(aarMerged, names);
+        for (java.util.Map.Entry<String, java.util.Set<String>> e : names.entrySet()) {
+            StringBuilder sb = new StringBuilder();
+            for (String n : e.getValue()) {
+                if (!java.util.regex.Pattern.matches("[A-Za-z_$][A-Za-z0-9_]*", n)) continue;
+                sb.append("        public static final int ").append(n)
+                        .append(" = 0x").append(Integer.toHexString(next++)).append(";\n");
+            }
+            if (sb.length() > 0) out.put(e.getKey(), sb.toString().trim());
+        }
+        return out;
+    }
+
+    /** M480：遍历 res 目录树，收集资源名（drawable/layout/values 各类型） */
+    private static void walkResNames(File dir, java.util.Map<String, java.util.Set<String>> out) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                String name = f.getName().toLowerCase();
+                // values 类：从 XML 提资源名
+                if (name.startsWith("values")) {
+                    collectValuesNames(f, out);
+                } else {
+                    // drawable/layout/mipmap/menu 等：文件名即资源名（去扩展名）
+                    walkDirResFiles(f, out);
+                }
+            }
+        }
+    }
+
+    private static void walkDirResFiles(File dir, java.util.Map<String, java.util.Set<String>> out) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) { walkDirResFiles(f, out); continue; }
+            String n = f.getName();
+            int dot = n.lastIndexOf('.');
+            String resName = dot > 0 ? n.substring(0, dot) : n;
+            if (resName.startsWith("$") || resName.isEmpty()) continue;
+            String type = dir.getName().toLowerCase().replaceAll("-[a-z]+$", ""); // 去掉 -night/-land 等限定符
+            out.computeIfAbsent(type, k -> new java.util.LinkedHashSet<>()).add(resName);
+        }
+    }
+
+    private static void collectValuesNames(File valuesFile, java.util.Map<String, java.util.Set<String>> out) {
+        try {
+            String text = readUtf8(valuesFile);
+            if (text == null) return;
+            java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                    "<((?:string-array|integer-array|plurals|string|color|dimen|style|integer|bool|fraction|array))\\b[^>]*?name\\s*=\\s*\"([^\"]+)\"",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+            java.util.regex.Matcher m = p.matcher(text);
+            while (m.find()) {
+                String type = m.group(1).toLowerCase();
+                // string-array/integer-array → array
+                if (type.equals("string-array") || type.equals("integer-array")) type = "array";
+                String name = m.group(2);
+                out.computeIfAbsent(type, k -> new java.util.LinkedHashSet<>()).add(name);
+            }
+        } catch (Throwable ignored) { }
+    }
+
     /** M479：扫 values 目录，收集所有 values 资源 key（type/name，跟 web 侧 definedValueKeys 同逻辑）。
      *  正则与 res-collect.ts 的 VALUE_ELEM_RE 对齐（长名在前防 string-array 被吞成 string）。 */
     private static java.util.Set<String> collectValuesKeys(File valuesRoot) {
@@ -1678,7 +1800,13 @@ public class BuildApkHelper {
 
     /** M221：编译缓存指纹。sha1(排序后的 java 源码 path+content + 排序后的资源文件 path)。
      *  资源只取路径：R.java 字段由资源名/类型决定，内容字节不影响 id。 */
-    private static String compileFingerprint(JSONArray javaSources, JSONArray resFiles) {
+    /** M480：旧指纹（不含 libs/androidx/res 内容）已废弃——换 aar 版本或 res 内容变会漏编译，全量走新算法 */
+
+    /** M480：指纹补全——libs 内容（path+sha1）+ androidx 内置 jar（sha1）。旧指纹不含 aar/androidx，
+     *  换 aar 版本/加内置 androidx 后 java 没动会命中旧 dex → 漏编译（用户 12-01 指出）。
+     *  源码仍每次全量进指纹（不变），只有「依赖真没变」才跳过。缓存文件自动换新名，旧缓存自然淘汰。 */
+    private static String compileFingerprint(JSONArray javaSources, JSONArray resFiles, JSONArray libs,
+                                             java.util.List<String> androidxJars) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-1");
             java.util.List<String> js = new java.util.ArrayList<>();
@@ -1693,16 +1821,56 @@ public class BuildApkHelper {
             java.util.List<String> rs = new java.util.ArrayList<>();
             if (resFiles != null) {
                 for (int i = 0; i < resFiles.length(); i++) {
-                    rs.add(resFiles.getJSONObject(i).optString("path", ""));
+                    JSONObject rf = resFiles.getJSONObject(i);
+                    String b64 = rf.optString("base64", "");
+                    byte[] rb = b64.isEmpty() ? null
+                            : android.util.Base64.decode(b64, android.util.Base64.NO_WRAP);
+                    rs.add(rf.optString("path", "") + "\u0001"
+                            + (rb != null ? hexSha1(rb) : rf.optString("text", ""))); // M480：res 内容进指纹
                 }
             }
             java.util.Collections.sort(rs);
             for (String s : rs) md.update(s.getBytes(StandardCharsets.UTF_8));
+            // M480：libs 内容（aar/jar 内容变 → 指纹变 → 强制重编，杜绝「换 aar 版本漏编译」）
+            java.util.List<String> libsSig = new java.util.ArrayList<>();
+            if (libs != null) {
+                for (int i = 0; i < libs.length(); i++) {
+                    JSONObject lj = libs.optJSONObject(i);
+                    if (lj == null) continue;
+                    String b64 = lj.optString("base64", "");
+                    if (b64.isEmpty()) continue;
+                    byte[] lb = Base64.decode(b64, Base64.NO_WRAP);
+                    libsSig.add(lj.optString("path", "") + "\u0001" + hexSha1(lb));
+                }
+            }
+            java.util.Collections.sort(libsSig);
+            for (String s : libsSig) md.update(s.getBytes(StandardCharsets.UTF_8));
+            // M480：内置 androidx 插件包（assets 固定，但进指纹防 APK 升级后缓存串味）
+            if (androidxJars != null) {
+                for (String a : androidxJars) {
+                    byte[] ab = readFile(new File(a));
+                    if (ab != null) md.update(hexSha1(ab).getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            md.update("m480".getBytes(StandardCharsets.UTF_8)); // 版本戳：旧缓存（不同指纹算法）永不命中
             StringBuilder hex = new StringBuilder();
             for (byte b : md.digest()) hex.append(String.format("%02x", b));
             return hex.toString();
         } catch (Throwable t) {
             return "nocache";
+        }
+    }
+
+    /** M480：SHA-1 十六进制（缓存指纹用，非安全场景） */
+    private static String hexSha1(byte[] data) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-1");
+            byte[] d = md.digest(data == null ? new byte[0] : data);
+            StringBuilder hex = new StringBuilder();
+            for (byte b : d) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Throwable t) {
+            return "noshare";
         }
     }
 

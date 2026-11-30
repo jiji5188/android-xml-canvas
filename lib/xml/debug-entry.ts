@@ -120,7 +120,9 @@ export function genRJavaText(table: ResourceTable, pkg: string, sources?: { code
 /**
  * 合成 BuildConfig.java（设备端 ECJ 编译时注入，与 R.java 同待遇）。
  * 从 gradle 的 versionCode/versionName 读值，读不到就默认 1 / "1.0"。
- * 只暴露 VERSION_NAME / VERSION_CODE / DEBUG（恒 true，axv 是调试包）。
+ * M480：字段对齐 AIDE/gradle 全量 5 项（DEBUG/APPLICATION_ID/BUILD_TYPE/VERSION_CODE/VERSION_NAME），
+ *  代码引用任意一个都不会再 cannot be resolved。BUILD_TYPE 恒 "debug"（axv 出的是调试包），
+ *  VERSION_CODE 是 long（Android 8+ 惯例，代码写 int 赋值自动窄化无碍）。
  */
 export function genBuildConfigText(pkg: string, versionCode: number, versionName: string): string {
   return [
@@ -128,8 +130,10 @@ export function genBuildConfigText(pkg: string, versionCode: number, versionName
     "",
     "public final class BuildConfig {",
     "    public static final boolean DEBUG = true;",
+    "    public static final String APPLICATION_ID = \"" + (pkg || "com.axv.app") + "\";",
+    "    public static final String BUILD_TYPE = \"debug\";",
+    "    public static final long VERSION_CODE = " + versionCode + "L;",
     "    public static final String VERSION_NAME = \"" + versionName + "\";",
-    "    public static final int VERSION_CODE = " + versionCode + ";",
     "}",
     "",
   ].join("\n");

@@ -281,8 +281,46 @@ public class BuildApkHelper {
             linkArgs.add("--custom-package"); linkArgs.add(pkg);
             linkArgs.add(compiled.getAbsolutePath());
             if (aarCompiledZip != null) linkArgs.add(aarCompiledZip.getAbsolutePath());
-            int c2 = runAapt2(bin, root, linkArgs.toArray(new String[0]), log);
+            int c2;
+            StringBuilder linkOut = new StringBuilder();
+            java.util.LinkedHashSet<String> stubbedAttrs = new java.util.LinkedHashSet<>();
+            for (int attempt = 0; ; attempt++) {
+                linkOut.setLength(0);
+                c2 = runAapt2Capture(bin, root, linkArgs.toArray(new String[0]), log, linkOut);
+                if (c2 == 0) break;
+                if (attempt >= 3) break;
+                // M483：主题/样式引用了不存在的 attr（典型：项目用 Material3 属性 colorOnPrimary，
+                //  但共享库里是 material-1.0.0（M2 无这些 attr），又因检测到 Material aar 跳过了 axv_attrs 桩）
+                //  → 自动补 <attr name="x"/> 桩后重编项目 res 再 link（最多 3 轮，只处理「新出现的」）
+                java.util.List<String> miss = extractMissingAttrs(linkOut.toString());
+                java.util.List<String> fresh = new java.util.ArrayList<>();
+                for (String n : miss) if (!stubbedAttrs.contains(n)) fresh.add(n);
+                if (fresh.isEmpty()) break;
+                stubbedAttrs.addAll(fresh);
+                File stubDir = new File(resDir, "values");
+                stubDir.mkdirs();
+                File stubFile = new File(stubDir, "axv_missing_attrs.xml");
+                StringBuilder sb = new StringBuilder();
+                sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n");
+                for (String n : stubbedAttrs) sb.append("    <attr name=\"").append(n).append("\" />\n");
+                sb.append("</resources>\n");
+                writeUtf8(stubFile, sb.toString());
+                log.append("⚠ 主题/样式引用了不存在的 attr：").append(String.join(", ", fresh)).append("\n");
+                log.append("  → 已自动补 attr 桩 values/axv_missing_attrs.xml（共 ")
+                        .append(stubbedAttrs.size()).append(" 个），重试 link\n");
+                log.append("  提示：这些属性在本包里只是占位（aapt2 能给 ID），实际样式效果取决于孡入的库版本；\n")
+                        .append("        若项目依赖 Material3，请把 material 库换成 ≥ 1.5.0（当前库无这些属性）\n");
+                int cc = runAapt2(bin, root, new String[] { "compile", "--dir", resDir.getAbsolutePath(),
+                        "-o", compiled.getAbsolutePath() }, log);
+                if (cc != 0) {
+                    log.append("补桩后重新编译 res 失败（").append(cc).append("）\n");
+                    break;
+                }
+            }
             if (c2 != 0) return jsonFail("link", log);
+            if (!stubbedAttrs.isEmpty()) {
+                log.append("已完成 link（自动补桩 ").append(stubbedAttrs.size()).append(" 个 attr）\n");
+            }
             if (!unsigned.isFile()) return jsonFail("link", log);
 
             // M482：aapt2 dump resources → 真 ID 表（含 aar 资源，ID 与运行时一致），用于给各包 R.java 补全
@@ -1638,6 +1676,12 @@ public class BuildApkHelper {
     }
 
     private static int runAapt2(File bin, File cwd, String[] args, StringBuilder log) throws Exception {
+        return runAapt2Capture(bin, cwd, args, log, null);
+    }
+
+    /** M483：同 runAapt2，额外把 aapt2 输出（stderr 已合并）拷到 capture（为解析报错自动补桩） */
+    private static int runAapt2Capture(File bin, File cwd, String[] args, StringBuilder log,
+                                       StringBuilder capture) throws Exception {
         ProcessBuilder pb = new ProcessBuilder();
         pb.command().add(bin.getAbsolutePath());
         for (String a : args) pb.command().add(a);
@@ -1648,8 +1692,25 @@ public class BuildApkHelper {
         int code = pr.waitFor();
         log.append("$ aapt2 ").append(args[0]).append(" ").append(String.join(" ", java.util.Arrays.asList(args).subList(1, args.length))).append('\n');
         log.append("  exit=").append(code).append('\n');
-        logRaw(log, new String(out, StandardCharsets.UTF_8), 80);
+        String text = new String(out, StandardCharsets.UTF_8);
+        logRaw(log, text, 80);
+        if (capture != null) capture.append(text);
         return code;
+    }
+
+    /** M483：从 aapt2 link 报错里提取缺失的 attr 名（只认本包 attr/，跳过 android:attr/ 和 pkg:attr/） */
+    private static java.util.List<String> extractMissingAttrs(String out) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        if (out == null) return new java.util.ArrayList<>();
+        java.util.regex.Pattern p = java.util.regex.Pattern
+                .compile("(?<![A-Za-z0-9_:])attr/([A-Za-z_][A-Za-z0-9_]*)");
+        for (String line : out.split("\n")) {
+            if (!line.contains("error")) continue;
+            if (!line.contains("not found") && !line.contains("not defined")) continue;
+            java.util.regex.Matcher m = p.matcher(line);
+            while (m.find()) set.add(m.group(1));
+        }
+        return new java.util.ArrayList<>(set);
     }
 
     private File frameworkResForLink(File root, StringBuilder log) {

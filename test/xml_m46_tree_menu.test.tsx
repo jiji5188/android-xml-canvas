@@ -31,7 +31,7 @@ const tree: Record<string, BrowseEntry[]> = {
   "res/layout": [{ kind: "file", name: "detail.xml", rel: "res/layout/detail.xml" }],
 };
 
-function mount(fileOps: FileOpsCtx | null) {
+function mount(fileOps: FileOpsCtx | null, onOpenEntry?: (e: BrowseEntry) => void) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -40,7 +40,7 @@ function mount(fileOps: FileOpsCtx | null) {
       source={fakeSource(tree)}
       rev={0}
       currentFileName=""
-      onOpenEntry={() => {}}
+      onOpenEntry={onOpenEntry ?? (() => {})}
       extras={null}
       onOpenDrawable={() => {}}
       onPreviewImage={() => {}}
@@ -139,6 +139,23 @@ describe("M46 结构树长按菜单", () => {
     const radios = dlg.querySelectorAll('input[type="radio"]');
     expect(radios.length).toBe(2);
     expect(dlg.textContent).toContain("同层");
+    root.unmount();
+  });
+
+  it("M492：长按弹菜单后，用户稍后再点文件行不被吞（新建后点文件名能打开）", async () => {
+    const onOpen = vi.fn();
+    const { host, root } = mount({ backend: "native", root: "/s/proj" }, onOpen);
+    await flush();
+    // 长按目录 → 弹菜单（此时 suppressClick 置位，只为屏蔽补发 click）
+    await longPress(host.querySelectorAll(".axv-ws-row")[0]);
+    expect(document.querySelector(".axv-tfm")).not.toBeNull();
+    // 用户去填新建弹窗…… 550ms 后回来点文件行（M492 前这里会被残留标记吞掉）
+    await new Promise((z) => setTimeout(z, 550));
+    await flush();
+    const fileRow = host.querySelector('[data-treedir="0"]')!;
+    fileRow.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flush();
+    expect(onOpen).toHaveBeenCalledTimes(1);
     root.unmount();
   });
 });

@@ -582,6 +582,11 @@ export function LazyTreeInner(props: {
     if (e.button === 2) {
       e.preventDefault();
       suppressClick.current = true;
+      // M492：右键/长按弹菜单后只屏蔽紧随其后的补发 click（毫秒级）；
+      // 若残留到下次交互，会把用户下一次真实点击也吞掉（表现为「点新建文件没反应」）
+      window.setTimeout(() => {
+        suppressClick.current = false;
+      }, 500);
       setMenu({ x: e.clientX, y: e.clientY, target: node });
       return;
     }
@@ -595,6 +600,9 @@ export function LazyTreeInner(props: {
       st.timer = null;
       if (st.moved) return;
       suppressClick.current = true;
+      window.setTimeout(() => {
+        suppressClick.current = false;
+      }, 500);
       setMenu({ x: st.x, y: st.y, target: node });
     }, 450);
     // ⚠ 手机 WebView 长按后自身会派 pointercancel（文本选择/上下文菜单），

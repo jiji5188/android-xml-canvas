@@ -387,23 +387,48 @@ export function argbToCss(raw: string): string {
 
 /* ===== 写回 themes.xml ===== */
 
-/** 主题调色板 → 要写进 <style> 的 item 列表 */
+/**
+ * M484：主题调色板 → 要写进 <style> 的 item 列表（**按主题家族裁剪属性**）。
+ *  旧版无条件写 M3 属性（colorOnPrimary 等）→ 项目只有 material-1.0.0（M2）或纯系统主题时
+ *  aapt2 link 报「style attribute 'attr/colorOnPrimary' not found」（M483 设备端自愈能兜底，但源头不该写）。
+ *  规则：
+ *   - 系统主题（parent 以 @android: 开头）：只写 android: 前缀的框架属性；Holo 没有 colorPrimary 不写
+ *   - AppCompat 家族：colorPrimary/colorPrimaryDark/colorAccent（appcompat 库属性）+ android: 背景
+ *   - Material2/Material3 家族：M3 全量属性（colorPrimary/colorOnPrimary/…，material 库 ≥1.x 才有 on* 属性）
+ */
 export function themeToItems(preset: AndroidThemePreset): { item: string; value: string }[] {
   const p = preset.light;
   const isDialog = preset.kind === "dialog";
-  const items: { item: string; value: string }[] = [
-    { item: "colorPrimary", value: p.primary },
-    { item: "colorOnPrimary", value: p.onPrimary },
-    { item: "colorSecondary", value: p.secondary },
-    { item: "colorOnSurface", value: p.onSurface },
-    { item: "colorOnSurfaceVariant", value: p.onSurfaceVariant },
-  ];
+  const par = preset.parent || "";
+  const items: { item: string; value: string }[] = [];
+
+  if (par.startsWith("@android:")) {
+    // 系统主题：只用框架自带 attr（android: 前缀），不写任何库属性（无 app/attr 可撞）
+    if (!/Holo/i.test(par)) {
+      // Theme.Material / DeviceDefault（API 21+）有 android:colorPrimary
+      items.push({ item: "android:colorPrimary", value: p.primary });
+      items.push({ item: "android:colorAccent", value: p.secondary });
+    }
+  } else if (/AppCompat/i.test(par)) {
+    // AppCompat 库属性（appcompat-1.x aar 里有这三个；无 aar 时设备端 M483 自愈补桩）
+    items.push({ item: "colorPrimary", value: p.primary });
+    items.push({ item: "colorPrimaryDark", value: p.primary });
+    items.push({ item: "colorAccent", value: p.secondary });
+  } else {
+    // Material2 / Material3：on* 系列属性（material 库属性；material-1.0.0 无 on* → M483 自愈补桩）
+    items.push({ item: "colorPrimary", value: p.primary });
+    items.push({ item: "colorOnPrimary", value: p.onPrimary });
+    items.push({ item: "colorSecondary", value: p.secondary });
+    items.push({ item: "colorOnSurface", value: p.onSurface });
+    items.push({ item: "colorOnSurfaceVariant", value: p.onSurfaceVariant });
+  }
+
   // 对话框主题：背景由系统 Dialog 自带（dialog 窗口背景），硬写 windowBackground 会把弹窗画成满屏方块
   if (!isDialog) {
     items.push({ item: "android:colorBackground", value: p.surface });
     items.push({ item: "android:windowBackground", value: p.surface });
   }
-  if (preset.id === "material3-fullscreen" || preset.parent.includes(".Fullscreen")) {
+  if (preset.id === "material3-fullscreen" || par.includes(".Fullscreen")) {
     items.push({ item: "android:windowFullscreen", value: "true" });
   }
   return items;
@@ -454,6 +479,31 @@ export function writeThemeIntoValues(
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * M484：从 themes.xml 里删掉指定 name 的 <style> 块（「恢复系统默认主题」用）。
+ *  删完后 <resources> 变空也保留骨架（不删文件，避免误删用户其它内容）。
+ */
+export function removeThemeFromValues(
+  themesXml: string,
+  styleNames: string[],
+): { text: string; removed: string[] } {
+  let out = themesXml;
+  const removed: string[] = [];
+  for (const name of styleNames) {
+    // 只删「<style ...name...>...</style>」整块 + 它前面的缩进空白；不吞 <resources> 骨架
+    const re = new RegExp(
+      `\\s*<style\\s+[^>]*name\\s*=\\s*["']${escapeRegExp(name)}["'][^>]*>[\\s\\S]*?<\\/style>`,
+    );
+    if (re.test(out)) {
+      out = out.replace(re, "");
+      removed.push(name);
+    }
+  }
+  // 清掉删块后残留的多余空行（连续 3 个以上换行压成 1 个空行）
+  out = out.replace(/\n{3,}/g, "\n\n");
+  return { text: out, removed };
 }
 
 /**

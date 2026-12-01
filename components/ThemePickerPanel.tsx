@@ -20,6 +20,8 @@ interface Props {
   onPick: (preset: AndroidThemePreset) => void;
   /** M320：点「预览」→ 跳原生主题预览 Activity（仅 APK 端有；没传 = 不显示按钮） */
   onPreview?: (preset: AndroidThemePreset) => void;
+  /** M484：恢复系统默认主题——删掉工具写进 themes.xml 的主题块 */
+  onClear?: () => void;
   /** 是否正在应用 */
   busy?: boolean;
 }
@@ -95,7 +97,7 @@ function Mockup({ p, tr }: { p: AndroidThemePreset; tr: Props["tr"] }) {
   );
 }
 
-export function ThemePickerPanel({ tr, selectedId, onPick, onPreview, busy }: Props) {
+export function ThemePickerPanel({ tr, selectedId, onPick, onPreview, onClear, busy }: Props) {
   const [open, setOpen] = useState<Record<ThemeGroup, boolean>>({
     appcompat: true,
     material2: true,
@@ -113,6 +115,26 @@ export function ThemePickerPanel({ tr, selectedId, onPick, onPreview, busy }: Pr
           {tr("系统主题开箱即用；Material / AppCompat 主题需你在 gradle 加对应依赖才 1:1。", "System themes work out of the box; Material / AppCompat themes need the matching dependency in your gradle for a 1:1 look.")}
         </div>
       </div>
+      {onClear && (
+        <button
+          type="button"
+          className="axv-theme-clear"
+          disabled={busy}
+          onClick={onClear}
+          style={{
+            margin: "0 4px 10px",
+            fontSize: 11,
+            color: "#555",
+            background: "transparent",
+            border: "1px solid rgba(128,128,128,0.35)",
+            borderRadius: 6,
+            padding: "4px 10px",
+            cursor: "pointer",
+          }}
+        >
+          ✕ {tr("恢复系统默认主题（删除 themes.xml 里的主题块）", "Reset to system default (remove theme block from themes.xml)")}
+        </button>
+      )}
       {groups.map((g) => (
         <div key={g.group} style={{ marginBottom: 6 }}>
           <button

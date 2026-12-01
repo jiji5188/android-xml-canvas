@@ -1487,7 +1487,7 @@ const allDrawableNames = useMemo(() => {
 
   /** M366 step22：主题应用 + 应用图标初始值域（themeApplying/applyAndroidTheme/appIconInit）
    *  → components/use-theme-app.ts */
-  const { themeApplying, applyAndroidTheme, appIconInit } = useThemeApp(projRoot, () => ({
+  const { themeApplying, applyAndroidTheme, clearAndroidTheme, appIconInit } = useThemeApp(projRoot, () => ({
     setExportNote, tr, setProjectRev, bumpResCache,
   }));
 
@@ -2112,6 +2112,7 @@ const allDrawableNames = useMemo(() => {
             <ThemePickerPanel
               tr={tr}
               onPick={(preset) => void applyAndroidTheme(preset)}
+              onClear={clearAndroidTheme}
               onPreview={(preset) => {
                 // M320：APK 壳跳原生主题预览 Activity；浏览器/桌面没有桥 → 静默降级（不跳）
                 openThemePreviewNative(preset);

@@ -9,7 +9,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { writeThemeIntoValues, type AndroidThemePreset } from "@/lib/xml/android-theme-presets";
+import { writeThemeIntoValues, removeThemeFromValues, type AndroidThemePreset } from "@/lib/xml/android-theme-presets";
 import { readProjectFile, saveResFiles, resAbs, type ProjectSaveRoot } from "@/lib/xml/project-save";
 import { parseAppIconConfig } from "@/lib/xml/app-icon";
 import { nativeBridge } from "@/lib/xml/native-save";
@@ -25,6 +25,8 @@ export interface ThemeAppDeps {
 export interface ThemeAppResult {
   themeApplying: boolean;
   applyAndroidTheme: (preset: AndroidThemePreset) => Promise<void>;
+  /** M484：恢复系统默认主题——删掉工具写进 themes.xml 的 Theme.MyApp/Theme.MyDialog 块 */
+  clearAndroidTheme: () => Promise<void>;
   appIconInit: { bgColor?: string; contentDp?: number } | null;
 }
 
@@ -64,11 +66,33 @@ export function useThemeApp(projRoot: ProjectSaveRoot | null, getDeps: () => The
         D.setProjectRev((n) => n + 1);
         // M316：写进 themes.xml 后失效 res 全量索引缓存 → 重新收集 themeAttrs → 预览框调色板即时更新
         D.bumpResCache();
-        D.setExportNote(
-          r.ok
-            ? D.tr("已应用主题 {name} → themes.xml", "Applied theme {name} to themes.xml", { name: preset.name })
-            : D.tr("主题写入失败（{n} 条）", "Theme write failed ({n})", { n: String(r.failed.length) }),
-        );
+        // M484：同名 style 冲突检查——用户可能在 styles.xml 里定义过同名 style，两个文件同名 = aapt2 撞值
+        const styleName = preset.kind === "dialog" ? "Theme.MyDialog" : "Theme.MyApp";
+        const stylesText = await readProjectFile(projRoot, "values/styles.xml").catch(() => "");
+        if (stylesText && /<style\s+[^>]*name\s*=\s*["']/.test(stylesText)) {
+          const conflict = new RegExp(`<style\\s+[^>]*name\\s*=\\s*["']${styleName}["']`).test(stylesText);
+          if (conflict) {
+            D.setExportNote(
+              D.tr(
+                "⚠ styles.xml 里已有同名 {n}，两个文件同名会撞值。请去 styles.xml 改名，或删掉那边的那个",
+                "⚠ {n} already exists in styles.xml; same name in both files will conflict. Rename or delete one",
+                { n: styleName },
+              ),
+            );
+          } else {
+            D.setExportNote(
+              r.ok
+                ? D.tr("已应用主题 {name} → themes.xml", "Applied theme {name} to themes.xml", { name: preset.name })
+                : D.tr("主题写入失败（{n} 条）", "Theme write failed ({n})", { n: String(r.failed.length) }),
+            );
+          }
+        } else {
+          D.setExportNote(
+            r.ok
+              ? D.tr("已应用主题 {name} → themes.xml", "Applied theme {name} to themes.xml", { name: preset.name })
+              : D.tr("主题写入失败（{n} 条）", "Theme write failed ({n})", { n: String(r.failed.length) }),
+          );
+        }
         window.setTimeout(() => D.setExportNote(" "), 3200);
       } catch {
         D.setExportNote(D.tr("主题写入出错", "Failed to write theme"));
@@ -77,6 +101,47 @@ export function useThemeApp(projRoot: ProjectSaveRoot | null, getDeps: () => The
         setThemeApplying(false);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projRoot],
+  );
+
+  /** M484：恢复系统默认主题——删掉工具写进 themes.xml 的 Theme.MyApp/Theme.MyDialog 块，
+   *  manifest 里 @style/Theme.MyApp 引用失效后自动回落系统默认主题（不崩）。 */
+  const clearAndroidTheme = useCallback(async () => {
+    if (!projRoot) {
+      D.setExportNote(D.tr("没有打开的项目", "No project open"));
+      window.setTimeout(() => D.setExportNote(" "), 2400);
+      return;
+    }
+    setThemeApplying(true);
+    const rel = "values/themes.xml";
+    try {
+      const cur = await readProjectFile(projRoot, rel).catch(() => "");
+      if (!cur) {
+        D.setExportNote(D.tr("themes.xml 本来就不存在，已是系统默认主题", "themes.xml doesn't exist; already using system default"));
+        window.setTimeout(() => D.setExportNote(" "), 2400);
+        return;
+      }
+      const { text, removed } = removeThemeFromValues(cur, ["Theme.MyApp", "Theme.MyDialog"]);
+      if (removed.length === 0) {
+        D.setExportNote(D.tr("themes.xml 里没有工具写的主题块，无需清除", "No tool-written theme to clear"));
+        window.setTimeout(() => D.setExportNote(" "), 2400);
+        return;
+      }
+      const r = await saveResFiles(projRoot, [{ path: rel, text }]);
+      D.setProjectRev((n) => n + 1);
+      D.bumpResCache();
+      D.setExportNote(
+        D.tr("已清除 {n}，回到系统默认主题", "Cleared {n}; back to system default theme", { n: removed.join(", ") }),
+      );
+      window.setTimeout(() => D.setExportNote(" "), 3200);
+    } catch {
+      D.setExportNote(D.tr("清除主题失败", "Failed to clear theme"));
+      window.setTimeout(() => D.setExportNote(" "), 2400);
+    } finally {
+      setThemeApplying(false);
+    }
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projRoot],
   );
@@ -113,5 +178,5 @@ export function useThemeApp(projRoot: ProjectSaveRoot | null, getDeps: () => The
     return null;
   }, [projRoot]);
 
-  return { themeApplying, applyAndroidTheme, appIconInit };
+  return { themeApplying, applyAndroidTheme, clearAndroidTheme, appIconInit };
 }

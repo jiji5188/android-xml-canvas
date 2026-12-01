@@ -236,7 +236,7 @@ export function SigningDialog({ gradleText, rootMissing, pkg, keystoreExists, ap
           <summary>
             {tt("签名信息")}
             <span className="axv-sign-fold-sum">
-              {((alias || "release") + " · " + ((storeFile || "").split("/").pop() || storeFile || "") + " · " + ((v1 ? "v1 " : "") + (v2 ? "v2 " : "") + (v3 ? "v3" : "")).trim() || "未选")}
+              {((alias || "release") + " · " + ((storeFile || "").split("/").pop() || storeFile || "") + " · " + ((v1 ? "v1 " : "") + (v2 ? "v2 " : "") + (v3 ? "v3" : "")).trim() || tt("未选"))}
             </span>
           </summary>
         <div className="axv-sign-row">

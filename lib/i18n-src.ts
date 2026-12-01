@@ -1856,6 +1856,7 @@ export const SRC_EN: SrcDict = {
   "签名与发布": "Signing & Release",
   "版本信息": "Version info",
     "签名信息": "Signing info",
+    "未选": "None",
   "自动 +1": "Auto +1",
   "改包名": "Change package",
   "开 v2": "Enable v2",

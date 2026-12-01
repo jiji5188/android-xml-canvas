@@ -451,6 +451,26 @@ public class BuildApkHelper {
                 log.append("注入壳 dex + ").append(extraDex.size()).append(" 个项目 dex，打包后 ")
                         .append(packed.length()).append(" 字节\n");
             }
+            // M495：最终核对——清单在「安装/启动期」要用的组件类必须在最终 dex 里，缺了不出包（防「装得上、一开就崩」）
+            {
+                java.util.List<byte[]> dexAll = new java.util.ArrayList<>(extraDex);
+                if (!releaseMode) {
+                    byte[] sd = readAssetGz("shell/shell.bin.gz");
+                    if (sd != null) dexAll.add(sd);
+                }
+                String[] verify = findMissingComponentClasses(manContent, pkg, dexAll);
+                if (verify[0] != null) {
+                    log.append("清单声明的类没进包：").append(verify[0]).append("\n");
+                    log.append("已中止打包——这种包装完启动必崩。常见原因：同名共享库去重误跳 androidx / 编译没跑（布局壳）/ 源码没收集全\n");
+                    return jsonFail("pack-verify", log);
+                }
+                if (verify[1] != null) {
+                    log.append("注意：清单声明的以下 activity/service 类不在包里：").append(verify[1])
+                         .append("（布局壳模式不影响启动；要跑对应页面需编译源码后重打）\n");
+                } else {
+                    log.append("清单组件类核对通过\n");
+                }
+            }
             appendResMissLog(log);
 
             step = "sign";
@@ -801,9 +821,22 @@ public class BuildApkHelper {
             for (String a : androidxJars) {
                 String bn = jarBaseName(a);
                 if (bn != null && libBases.contains(bn)) {
-                    log.append("  去重：跳过内置 androidx 的 ").append(new File(a).getName())
-                         .append("（项目/共享库已有同名 ").append(bn).append("）\n");
-                    continue;
+                    // M495：基名相同 ≠ 同一制品（ZXing 的 core-3.5.3.jar 与 androidx 的 core-1.0.0.jar 基名都是 "core"）。
+                    // 只有同名项目库与内置 jar 真有类内容撞车（共享 ≥1 个 .class）才跳过内置版；
+                    // 内容零交集（不同制品）则两份都进 D8（类型不重叠，不会 duplicate type）
+                    java.util.List<String> colliding = new java.util.ArrayList<>();
+                    for (String j : libJars) {
+                        if (bn.equals(jarBaseName(j))) colliding.add(j);
+                    }
+                    if (jarClassOverlap(a, colliding) > 0) {
+                        log.append("  去重：跳过内置 androidx 的 ").append(new File(a).getName())
+                             .append("（项目/共享库 ").append(colliding.isEmpty() ? "?" : new File(colliding.get(0)).getName())
+                             .append(" 已含同名类）\n");
+                        continue;
+                    }
+                    log.append("  去重：基名 '").append(bn).append("' 撞车但类内容不冲突（")
+                         .append(colliding.isEmpty() ? "?" : new File(colliding.get(0)).getName())
+                         .append(" 不提供该 androidx 包），保留内置版，两份都进 dex\n");
                 }
                 addDedupedJar(d8Args, a, jarSigs, log);
             }
@@ -2253,6 +2286,90 @@ public class BuildApkHelper {
         if (m.find()) name = m.group(1);
         if (name.isEmpty()) return null;
         return name.toLowerCase();
+    }
+
+    /** M495：内置 jar 与「同名基名」的项目库之间共享的 .class 条目数。
+     *  0 = 不同制品（如 ZXing core vs androidx core，零类名交集）→ 两份都进 dex；
+     *  >0 = 内容真撞车（同族/同制品）→ 跳过内置版，项目版胜出 */
+    private static int jarClassOverlap(String builtIn, java.util.List<String> collidingLibs) {
+        java.util.Set<String> mine = zipClassNames(builtIn);
+        if (mine.isEmpty()) return 0;
+        int n = 0;
+        for (String j : collidingLibs) {
+            for (String c : zipClassNames(j)) {
+                if (mine.contains(c)) n++;
+            }
+        }
+        return n;
+    }
+
+    /** M495：列出 jar/zip 内全部 .class 条目名（读失败返回空集 → 保守按「不同制品」处理，由 D8 与最终核对兜底） */
+    private static java.util.Set<String> zipClassNames(String jarPath) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(new File(jarPath))) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> es = zf.entries();
+            while (es.hasMoreElements()) {
+                String n = es.nextElement().getName();
+                if (n.endsWith(".class")) out.add(n);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /** M495：清单声明的组件类 vs 最终 dex 内容核对。
+     *  返回 [硬缺失, 软缺失]：provider/receiver/application 缺 = 装完必崩（硬，中止打包）；
+     *  activity/service 缺 = 只影响对应页面（软，仅警告，保住纯布局壳可用）。
+     *  在 dex 字符串区搜「L<斜杠类名>;」描述符（dex 原样存类名，字节搜索即可） */
+    private static String[] findMissingComponentClasses(String manifest, String pkg, java.util.List<byte[]> dexes) {
+        if (manifest == null || manifest.isEmpty()) return new String[] { null, null };
+        java.util.List<String> hard = new java.util.ArrayList<>();
+        java.util.List<String> soft = new java.util.ArrayList<>();
+        collectManifestNames(manifest, "provider", hard);
+        collectManifestNames(manifest, "receiver", hard);
+        collectManifestNames(manifest, "application", hard); // Application 类启动期加载，算硬
+        collectManifestNames(manifest, "activity", soft);
+        collectManifestNames(manifest, "service", soft);
+        return new String[] { missingInDex(hard, pkg, dexes), missingInDex(soft, pkg, dexes) };
+    }
+
+    private static void collectManifestNames(String manifest, String tag, java.util.List<String> out) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "<" + tag + "\\b[^>]*?\\sandroid:name=\"([^\"]+)\"", java.util.regex.Pattern.DOTALL).matcher(manifest);
+        while (m.find()) out.add(m.group(1));
+    }
+
+    private static String missingInDex(java.util.List<String> rawNames, String pkg, java.util.List<byte[]> dexes) {
+        if (rawNames.isEmpty()) return null;
+        StringBuilder missing = new StringBuilder();
+        for (String raw : rawNames) {
+            String nm = raw.startsWith(".") ? pkg + raw : raw;
+            if (nm.startsWith("android.") || nm.startsWith("java.") || nm.startsWith("kotlin.")) continue; // 框架类，dex 里没有也正常
+            byte[] desc = ("L" + nm.replace('.', '/') + ";").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            boolean found = false;
+            for (byte[] d : dexes) {
+                if (d == null || d.length < desc.length) continue;
+                if (indexOf(d, desc, 0) >= 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                if (missing.length() > 0) missing.append("、");
+                missing.append(nm);
+            }
+        }
+        return missing.length() == 0 ? null : missing.toString();
+    }
+
+    private static int indexOf(byte[] hay, byte[] needle, int from) {
+        int limit = hay.length - needle.length;
+        for (int i = from; i <= limit; i++) {
+            int j = 0;
+            while (j < needle.length && hay[i + j] == needle[j]) j++;
+            if (j == needle.length) return i;
+        }
+        return -1;
     }
 
     /** M283：D8 程序输入去重。按「文件长度 + 前 64KB 的摘要」判同内容，避免同一 jar 被两个不同

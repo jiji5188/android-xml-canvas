@@ -147,6 +147,12 @@ public class BuildApkHelper {
             // M416：所有 aar 的 res 合并到同一目录树（values XML 拼接，其它覆盖），
             //  解决 aapt2 link「conflicting value for configuration」（两个 aar 都声明同名 styleable）。
             //  旧 M350 的独立 overlay 方案在 appcompat + material 同存时撞 styleable 结构冲突。
+            // M506：先展开内置 androidx aar 到磁盘（ensureAndroidx，幂等），再把「项目没提供同名制品」的内置 aar
+            //  补进 libs（res 参与下面的 mergeAarResTree → aapt2 出真 styleable/attr），
+            //  否则库代码引用自身 R$styleable（如 RecyclerView）生成不出字段 → 运行崩。
+            ensureAndroidx(root, log);
+            injectBundledAndroidxAars(root, libs, log);
+
             File aarMerged = mergeAarResTree(libs, root, log, aarMergedDir);
 
             // M479：aar 资源与项目 res 撞值预检（values 同名不同值 → aapt2 link 报 conflicting value）
@@ -1484,6 +1490,57 @@ public class BuildApkHelper {
         return replaced;
     }
 
+    /** M506：内置 androidx 插件包里是「真 aar」（带 res/values，aapt2 才能出 styleable/attr 真 ID）。
+     *  但 ensureAndroidx 只把它们的 classes.jar 拼进 ECJ/D8 classpath，res 从不进 mergeAarResTree →
+     *  库代码引用自身 R$styleable（如 androidx.recyclerview.R$styleable.RecyclerView）时生成不出字段 → 运行 NoSuchFieldError 崩。
+     *  这里把「项目/共享库没提供同名制品」的内置 aar 补进 libs（path 指向 intermediates/androidx/ 磁盘文件，base64 留空），
+     *  让 res 参与 aapt2 合并；类仍由 androidxJars 提供，M495 基名去重避免 duplicate type。
+     *  返回补进去的个数（0 = 没补）。 */
+    private int injectBundledAndroidxAars(File root, JSONArray libs, StringBuilder log) {
+        try {
+            File axDir = new File(root, "intermediates/androidx");
+            File[] fs = axDir.listFiles();
+            if (fs == null) return 0;
+            // 已提供的制品基名（项目/共享库里的 aar/jar）
+            java.util.Set<String> provided = new java.util.HashSet<>();
+            if (libs != null) {
+                for (int i = 0; i < libs.length(); i++) {
+                    JSONObject lj = libs.optJSONObject(i);
+                    if (lj == null) continue;
+                    String b = artifactBase(lj.optString("path", ""));
+                    if (b != null) provided.add(b);
+                }
+            }
+            int injected = 0;
+            for (File f : fs) {
+                if (!f.getName().endsWith(".aar")) continue;
+                String art = artifactBase(f.getName()); // e.g. recyclerview
+                if (art == null) continue;
+                if (provided.contains(art)) continue; // 项目/共享库已提供同名 → 用他们的（res 更权威）
+                // 确认 aar 里确实有 res（否则合进去没用）
+                boolean hasRes = false;
+                try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(f)) {
+                    hasRes = zf.getEntry("res/") != null || zf.stream().anyMatch(e -> e.getName().startsWith("res/values"));
+                } catch (Throwable ignored) { hasRes = false; }
+                if (!hasRes) continue;
+                if (libs == null) libs = new JSONArray();
+                JSONObject e = new JSONObject();
+                e.put("path", "intermediates/androidx/" + f.getName());
+                e.put("base64", ""); // 磁盘 aar，mergeAarResTree 见 base64 空就从 root 相对路径读
+                e.put("axvBundled", true); // 标记：内置 aar（非用户项目库）
+                libs.put(e);
+                provided.add(art);
+                injected++;
+                log.append("  [M506] 内置 androidx 资源并入：").append(f.getName()).append('\n');
+            }
+            if (injected > 0) log.append("内置 androidx 资源并入 ").append(injected).append(" 个 aar（res 参与 aapt2 合并）\n");
+            return injected;
+        } catch (Throwable t) {
+            log.append("[M506] 内置 androidx 资源并入失败：").append(t.getMessage()).append('\n');
+            return 0;
+        }
+    }
+
     /** M267：把 assets/androidx/ 下的 jar/aar 落到 root/androidx/，aar 取 classes.jar，
      *  返回可用于 classpath 的 jar 列表。已存在则跳过（幂等）。 */
     private List<String> ensureAndroidx(File root, StringBuilder log) {
@@ -1604,10 +1661,18 @@ public class BuildApkHelper {
             JSONObject lj = libs.optJSONObject(i);
             String libPath = lj.optString("path", "");
             String b64 = lj.optString("base64", "");
-            if (!libPath.endsWith(".aar") || b64.isEmpty()) continue;
+            if (!libPath.endsWith(".aar")) continue;
+            byte[] data;
+            if (!b64.isEmpty()) {
+                data = Base64.decode(b64, Base64.NO_WRAP);
+            } else {
+                // M506：内置 androidx aar（base64 空）→ 从 root 相对路径的磁盘文件读
+                File diskAar = new File(root, libPath);
+                if (!diskAar.isFile()) continue;
+                data = readFile(diskAar);
+            }
+            if (data == null || data.length == 0) continue;
             try {
-                byte[] data = Base64.decode(b64, Base64.NO_WRAP);
-                if (data == null || data.length == 0) continue;
                 File aarTmp = new File(root, "intermediates/.aar" + i + ".tmp");
                 writeBytes(aarTmp, data);
                 int n = 0;

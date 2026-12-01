@@ -92,28 +92,40 @@ function findInModules(name) {
   // → 抓到 plain annotation，跟 annotation-1.0.0 重复（同一文件两个名字）→ D8 报 AnimRes defined multiple times。
   const m = /^(.+)-(\d+(?:\.\d+){1,3})(?:-\d+)?$/.exec(name); // artifact-version(-build)
   const art = m ? m[1] : name;
+  const wantVer = m ? m[2] : "";
   const groupDir = path.join(m2Dir, "androidx." + art.split("-")[0]);
-  if (!fs.existsSync(groupDir)) return null;
-  // modules-2 布局：组目录下有以 artifact 名命名的子目录（…/androidx.annotation/annotation-experimental/1.0.0/<hash>/xxx.aar）。
-  // 只进 artifact 名严格匹配的子目录，别跨到同组的其它 artifact。
-  const artDir = path.join(groupDir, art);
-  const startDir = fs.existsSync(artDir) ? artDir : groupDir;
-  const walk = (dir, depth) => {
-    if (depth > 6) return null;
-    let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
-    for (const e of entries) {
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) {
-        const r = walk(p, depth + 1);
-        if (r) return r;
-      } else if (e.name.endsWith(".aar") || e.name.endsWith(".jar")) {
-        return p;
+  // M506：组名也可能是 com.google.android.material 之类（material）——先按 androidx. 找，再放宽。
+  const groups = [groupDir, path.join(m2Dir, "com.google.android.material", art)].filter(g => fs.existsSync(g));
+  for (const gdir of groups) {
+    const artDir = path.join(gdir, art);
+    const startDir = fs.existsSync(artDir) ? artDir : gdir;
+    // M506：优先收 .aar（带 res/values，aapt2 才能出 styleable/attr 真 ID）；
+    //   纯 java 库没有 .aar 时才落 .jar。同组下多个版本：优先匹配 WANT 里声明的版本，其次最高版。
+    const cands = [];
+    const walk = (dir, depth) => {
+      if (depth > 6) return;
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) walk(p, depth + 1);
+        else if (e.name.endsWith(".aar") || e.name.endsWith(".jar")) cands.push(p);
       }
-    }
-    return null;
-  };
-  return walk(startDir, 0);
+    };
+    walk(startDir, 0);
+    const aars = cands.filter(p => p.endsWith(".aar"));
+    const pick = (list) => {
+      if (!list.length) return null;
+      if (wantVer) {
+        const same = list.filter(p => p.includes("-" + wantVer + "."));
+        if (same.length) return same[0];
+      }
+      return list[0];
+    };
+    const chosen = pick(aars) || pick(cands.filter(p => p.endsWith(".jar")));
+    if (chosen) return chosen;
+  }
+  return null;
 }
 
 let added = 0, skipped = 0, totalBytes = 0;
@@ -124,7 +136,7 @@ for (const name of WANT) {
     skipped++;
     continue;
   }
-  const src = findInTransforms(name) || findInModules(name);
+  const src = findInModules(name) || findInTransforms(name);
   if (!src) {
     console.log("缺 " + name + "（缓存里没有，跳过）");
     continue;

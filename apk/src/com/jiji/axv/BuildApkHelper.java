@@ -238,6 +238,9 @@ public class BuildApkHelper {
                 }
                 manContent = ensureManifestPkg(content, pkg, log);
             }
+            // M498：AGP 清单占位符替换（真构建由 AGP 替 ${applicationId}；工具不替的话
+            //  FileProvider 的 authorities="${applicationId}.fileprovider" 原样进包 → 运行期必崩）。合成清单无占位符，no-op
+            manContent = substituteManifestPlaceholders(manContent, pkg, log);
             writeUtf8(man, manContent);
             log.append("使用 AndroidManifest.xml（").append(manContent.length()).append(" 字符）\n");
 
@@ -2386,6 +2389,24 @@ public class BuildApkHelper {
             if (j == needle.length) return i;
         }
         return -1;
+    }
+
+    /** M498：把清单里的 ${applicationId} 替成真实包名（AGP manifestPlaceholders 等价物）。
+     *  其它 ${...}（用户自定义 manifestPlaceholders）无法推断真值，只警告提醒。 */
+    private static String substituteManifestPlaceholders(String manifest, String pkg, StringBuilder log) {
+        String out = manifest.replace("${applicationId}", pkg);
+        if (!out.equals(manifest)) {
+            log.append("清单占位符替换：${applicationId} → ").append(pkg).append("\n");
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\$\\{([A-Za-z_][\\w]*)}").matcher(out);
+        java.util.LinkedHashSet<String> left = new java.util.LinkedHashSet<>();
+        while (m.find()) left.add(m.group(1));
+        for (String n : left) {
+            if (n.equals("applicationId")) continue;
+            log.append("注意：清单里还有未解析的占位符 ${").append(n)
+                    .append("}（工具只替 applicationId；如影响运行请把它换成真值）\n");
+        }
+        return out;
     }
 
     /** M283：D8 程序输入去重。按「文件长度 + 前 64KB 的摘要」判同内容，避免同一 jar 被两个不同

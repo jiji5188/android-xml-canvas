@@ -401,6 +401,26 @@ public class BuildApkHelper {
             }
             generateLibraryRs(genDir, appRText, libs, pkg, log);
 
+            // M504：诊断——把 app R 里 AppCompatTheme styleable 数组的前几值打出来，
+            //  下次崩溃时对照 resources.arsc 的 attr 真 ID 就能判「R 值对不对得上」。
+            if (appRText != null) {
+                java.util.regex.Matcher m504 = java.util.regex.Pattern
+                        .compile("public static final int\[\] AppCompatTheme\\s*=\\s*\\{([^}]*)\\}", java.util.regex.DOTALL)
+                        .matcher(appRText);
+                if (m504.find()) {
+                    String[] vals = m504.group(1).trim().split("[,\\s]+");
+                    int show = Math.min(4, vals.length);
+                    StringBuilder s504 = new StringBuilder();
+                    for (int k = 0; k < show; k++) s504.append(k > 0 ? "," : "").append(vals[k]);
+                    log.append("[诊断] app R$styleable.AppCompatTheme 数组 ").append(vals.length)
+                            .append(" 项，前 ").append(show).append(" = [").append(s504).append("]\n");
+                } else {
+                    log.append("[诊断] app R.java 里没有 R$styleable.AppCompatTheme 数组（aar 资源可能没合进 res 树）\n");
+                }
+            } else {
+                log.append("[诊断] 没拿到 app R.java 文本（库 R 未生成，AppCompatActivity 必崩）\n");
+            }
+
             // M489：生成 BuildConfig.java（AGP 等价物：同包引用 BuildConfig.VERSION_NAME/VERSION_CODE 的类要能编过）。
             //  只写 applicationId（pkg）一份，跟 AGP「只有 applicationId 包有 BuildConfig」一致；
             //  其它包引用时自己 import <pkg>.BuildConfig。genDir 会被 compileProjectJava 的 walkJava 收进 ECJ 源码。
@@ -2092,7 +2112,7 @@ public class BuildApkHelper {
                     if (ab != null) md.update(hexSha1(ab).getBytes(StandardCharsets.UTF_8));
                 }
             }
-            md.update("m503c".getBytes(StandardCharsets.UTF_8)); // 版本戳：旧缓存（不同指纹算法/未含库 R 类/库 R 为空类）永不命中——M503c 改为复制 app R（保证 inner class 在）必须重编
+            md.update("m504".getBytes(StandardCharsets.UTF_8)); // 版本戳：M504 诊断版——旧缓存（不同指纹/未含库 R/库 R 值可能错）永不命中，强制重编 + 打 AppCompatTheme 数组值日志
             StringBuilder hex = new StringBuilder();
             for (byte b : md.digest()) hex.append(String.format("%02x", b));
             return hex.toString();

@@ -277,7 +277,7 @@ import { Inspector } from "./Inspector";
 import { StatusBar } from "./StatusBar";
 import { LayerTree } from "./LayerTree";
 import { WIDGET_MAP, DRAG_WIDGET_MIME, type WidgetDef } from "./widget-catalog";
-import "./xml-canvas/index.css";
+// M494：index.css 上移到 XmlAppShell（首页/编辑器两视图都保证加载），这里不再重复 import
 // M100：安卓硬件返回键 → 关闭最上层浮层（而不是直接退出 App）
 import { useBackGuard } from "./useBackGuard";
 import { useEditorExitBack } from "./use-editor-exit-back";

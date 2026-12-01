@@ -14,6 +14,10 @@ import { useState } from "react";
 import dynamic from "next/dynamic";
 import type { WsProject } from "@/lib/xml/workspace";
 import { ProjectHome } from "./ProjectHome";
+// M494：CSS 上移到 shell——首页（项目列表）也渲染 ProjectPropsDialog 等子页面组件，
+// 它们的 .axv-icon-page 定位样式在 07-settings-plugins.css 里；原来只在 XmlEditor 里 import，
+// 首页没进过编辑器时整个 CSS chunk 没加载 → 子页面 div 变静态流布局，内容堆在项目列表底部（用户 12-02 报的 bug）
+import "./xml-canvas/index.css";
 
 const XmlEditor = dynamic(() => import("./XmlEditor").then((m) => m.XmlEditor), {
   ssr: false,

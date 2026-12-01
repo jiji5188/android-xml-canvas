@@ -4,7 +4,7 @@
 // Web 侧 FSA 不支持 rename/delete/move/copy（浏览器安全限制），这些操作返回 {ok:false, reason:"web"}，
 // 调用方据此提示「网页版暂不支持，请用 APK」。Native 走新增的 5 个 bridge 方法（M46 Java 端已加）。
 
-import { nativeBridge } from "./native-save";
+import { nativeBridge, writeTextNative } from "./native-save";
 import { hasAsyncIo } from "./native-async";
 import { invalidateNativeProjectCache } from "./workspace";
 
@@ -97,6 +97,8 @@ export interface CreateEntryOpts {
   parentRel: string;
   name: string;
   isDir: boolean;
+  /** M493：新建时写入的初始内容（空 = 0 字节文件；目录时忽略） */
+  content?: string;
 }
 
 /** 新建文件/目录。Web：FSA create；Native：bridge.createEntry。 */
@@ -116,7 +118,7 @@ export async function createEntry(ctx: FileOpsCtx, opts: CreateEntryOpts): Promi
       } else {
         const fh = await dir.getFileHandle(name, { create: true });
         const w = await fh.createWritable();
-        await w.write("");
+        await w.write(opts.content ?? "");
         await w.close();
       }
       return { ok: true, newRel: opts.parentRel ? `${opts.parentRel}/${name}` : name };
@@ -133,7 +135,17 @@ export async function createEntry(ctx: FileOpsCtx, opts: CreateEntryOpts): Promi
   try {
     const raw = (b as unknown as { createEntry(p: string, isDir: boolean): string }).createEntry(abs, opts.isDir);
     const r = JSON.parse(raw || "{}") as { ok?: boolean; error?: string };
-    if (r.ok) return { ok: true, newRel: opts.parentRel ? `${opts.parentRel}/${name}` : name };
+    if (r.ok) {
+      // M493：模板内容写进新建文件（失败不影响创建结果，顶多退回空文件）
+      if (!opts.isDir && opts.content) {
+        try {
+          writeTextNative(abs, opts.content);
+        } catch {
+          /* 忽略 */
+        }
+      }
+      return { ok: true, newRel: opts.parentRel ? `${opts.parentRel}/${name}` : name };
+    }
     return { ok: false, reason: r.error || "创建失败" };
   } catch {
     return { ok: false, reason: "创建失败" };

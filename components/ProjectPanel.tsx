@@ -34,6 +34,7 @@ import {
   fileOpsCtxOf,
   projectSourceFromWorkspaceItem,
 } from "@/lib/xml/project-browse";
+import { entryTemplate } from "@/lib/xml/entry-template";
 import { saveProjectFile, type ProjectSaveRoot } from "@/lib/xml/project-save";
 import { ProjectPropsDialog } from "@/components/ProjectPropsDialog";
 import { ProjectScopeTree } from "@/components/ProjectScopeTree";
@@ -854,7 +855,9 @@ export function LazyTreeInner(props: {
     if (!fileOps) return;
     setDlg(null);
     setBusy(true);
-    const r = await createEntry(fileOps, o);
+    // M493：新建文件自动写入默认模板（xml 声明 / java/kt 包名+类骨架）；目录或未知扩展名保持空文件
+    const content = o.isDir ? undefined : entryTemplate(o.name, o.parentRel) ?? undefined;
+    const r = await createEntry(fileOps, { ...o, content });
     setBusy(false);
     if (!r.ok) {
       setDlg({

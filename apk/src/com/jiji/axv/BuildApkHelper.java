@@ -386,6 +386,11 @@ public class BuildApkHelper {
             }
             if (rPatched > 0) log.append("R.java 补全（真 ID）：").append(rPatched).append(" 份\n");
 
+            // M503：库代码（appcompat/material 等 aar）在运行时会引用「自己的 R 类」（androidx.appcompat.R$drawable 等）。
+            //  aapt2 只生成了 applicationId 那一个 R，库的 R 类不在包里 → NoClassDefFoundError: Landroidx/appcompat/R$drawable。
+            //  这里给每个「带资源、且代码引用自身 R」的库包名补一份 R.java（用真 ID 表，内容同 app R 只换 package）。
+            generateLibraryRs(genDir, resTable, libs, pkg, log);
+
             // M489：生成 BuildConfig.java（AGP 等价物：同包引用 BuildConfig.VERSION_NAME/VERSION_CODE 的类要能编过）。
             //  只写 applicationId（pkg）一份，跟 AGP「只有 applicationId 包有 BuildConfig」一致；
             //  其它包引用时自己 import <pkg>.BuildConfig。genDir 会被 compileProjectJava 的 walkJava 收进 ECJ 源码。
@@ -1859,7 +1864,98 @@ public class BuildApkHelper {
         return out;
     }
 
-    /** M482：给 R.java 文本补 type 段——已存在的名字跳过；type 不存在则在 R 类末尾新建内部类。 */
+    /**
+     * M503：给「带资源且代码引用自身 R」的库包名各写一份 R.java（真 ID，内容同 app R 只换 package）。
+     * 库代码（appcompat 的 AppCompatDrawableManager 等）在 <clinit> 里引用 androidx.appcompat.R$drawable，
+     * 包里没这个类就 NoClassDefFoundError。这里把真 ID 表的每个资源类型/名字都写进各库 R（多余字段无害）。
+     * 包名集合：app applicationId 之外的、当前 libs（aar/jar）里出现的库 namespace。
+     */
+    private void generateLibraryRs(File genDir,
+                                   java.util.Map<String, java.util.LinkedHashMap<String, String>> resTable,
+                                   JSONArray libs, String appPkg, StringBuilder log) {
+        if (resTable == null || resTable.isEmpty()) return;
+        java.util.LinkedHashSet<String> namespaces = new java.util.LinkedHashSet<>();
+        if (libs != null) {
+            for (int i = 0; i < libs.length(); i++) {
+                JSONObject lj = libs.optJSONObject(i);
+                if (lj == null) continue;
+                String path = lj.optString("path", "").toLowerCase();
+                String base = path.substring(path.lastIndexOf('/') + 1);
+                // 去掉版本后缀：appcompat-1.0.0 → appcompat；material-1.2.0 → material
+                int dash = base.lastIndexOf('-');
+                String art = (dash > 0) ? base.substring(0, dash) : base;
+                String ns = libArtifactToRPackage(art);
+                if (ns != null) namespaces.add(ns);
+            }
+        }
+        // 工具内置 androidx 插件包里带资源、会引用自身 R 的库（无论用户 libs 有没有列，都补上）
+        for (String ns : new String[]{
+                "androidx.appcompat", "com.google.android.material", "androidx.cardview",
+                "androidx.coordinatorlayout", "androidx.constraintlayout", "androidx.recyclerview",
+                "androidx.viewpager", "androidx.viewpager2", "androidx.transition", "androidx.drawerlayout",
+                "androidx.customview", "androidx.cursoradapter", "androidx.documentfile", "androidx.print",
+                "androidx.exifinterface", "androidx.swiperefreshlayout", "androidx.asynclayoutinflater",
+                "androidx.vectordrawable", "androidx.legacy", "androidx.percentlayout"}) {
+            namespaces.add(ns);
+        }
+        namespaces.remove(appPkg);
+        if (namespaces.isEmpty()) return;
+        int made = 0;
+        for (String ns : namespaces) {
+            StringBuilder r = new StringBuilder();
+            r.append("// M503：AXV 设备端为库 ").append(ns).append(" 生成的 R（真 ID）\n");
+            r.append("package ").append(ns).append(";\n\npublic final class R {\n");
+            for (java.util.Map.Entry<String, java.util.LinkedHashMap<String, String>> te : resTable.entrySet()) {
+                String type = te.getKey();
+                if (!java.util.regex.Pattern.matches("[a-z]+", type)) continue; // 只认资源类型名
+                r.append("  public static final class ").append(capitalize(type)).append(" {\n");
+                for (java.util.Map.Entry<String, String> e : te.getValue().entrySet()) {
+                    r.append("    public static final int ").append(e.getKey())
+                     .append(" = ").append(e.getValue()).append(";\n");
+                }
+                r.append("  }\n");
+            }
+            r.append("}\n");
+            File dst = new File(genDir, ns.replace('.', '/') + "/R.java");
+            dst.getParentFile().mkdirs();
+            writeUtf8(dst, r.toString());
+            made++;
+        }
+        log.append("库 R.java 生成（真 ID）：").append(made).append(" 个库包\n");
+    }
+
+    /** M503：androidx 库 artifact 基名 → 该库 R 类所在的 namespace（只收带资源、会引用自身 R 的）。 */
+    private static String libArtifactToRPackage(String art) {
+        switch (art) {
+            case "appcompat": return "androidx.appcompat";
+            case "material": return "com.google.android.material";
+            case "cardview": return "androidx.cardview";
+            case "coordinatorlayout": return "androidx.coordinatorlayout";
+            case "constraintlayout": return "androidx.constraintlayout";
+            case "recyclerview": return "androidx.recyclerview";
+            case "viewpager": return "androidx.viewpager";
+            case "viewpager2": return "androidx.viewpager2";
+            case "transition": return "androidx.transition";
+            case "drawerlayout": return "androidx.drawerlayout";
+            case "customview": return "androidx.customview";
+            case "cursoradapter": return "androidx.cursoradapter";
+            case "documentfile": return "androidx.documentfile";
+            case "print": return "androidx.print";
+            case "exifinterface": return "androidx.exifinterface";
+            case "swiperefreshlayout": return "androidx.swiperefreshlayout";
+            case "asynclayoutinflater": return "androidx.asynclayoutinflater";
+            case "vectordrawable": return "androidx.vectordrawable";
+            case "legacy-support-core-utils": return "androidx.legacy";
+            case "percentlayout": return "androidx.percentlayout";
+            default: return null; // 纯 Java 库（collection/lifecycle/arch/core…）不带资源，不需要自身 R
+        }
+    }
+
+    private static String capitalize(String s) {
+        if (s == null || s.isEmpty()) return s;
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
     private static String patchRText(String text, String type, java.util.Map<String, String> entries) {
         if (text == null || entries == null || entries.isEmpty()) return text;
         String marker = "public static final class " + type + " {";
@@ -1996,7 +2092,7 @@ public class BuildApkHelper {
                     if (ab != null) md.update(hexSha1(ab).getBytes(StandardCharsets.UTF_8));
                 }
             }
-            md.update("m480".getBytes(StandardCharsets.UTF_8)); // 版本戳：旧缓存（不同指纹算法）永不命中
+            md.update("m503".getBytes(StandardCharsets.UTF_8)); // 版本戳：旧缓存（不同指纹算法/未含库 R 类）永不命中——M503 新增库 R.java 必须重编进 dex
             StringBuilder hex = new StringBuilder();
             for (byte b : md.digest()) hex.append(String.format("%02x", b));
             return hex.toString();

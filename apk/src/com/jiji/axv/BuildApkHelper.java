@@ -173,6 +173,10 @@ public class BuildApkHelper {
                 }
             }
 
+            // M505：AppCompat 主题守卫——Activity 继承 AppCompatActivity 但 app 主题 parent 是系统主题（@android:Theme.Material/Holo/DeviceDefault）
+            //  → 运行必崩「You need to use a Theme.AppCompat theme」。这里在 aapt2 link 前把该主题的 parent 改写成 AppCompat/MaterialComponents。
+            guardAppCompatTheme(resDir, javaSources, manifestText, libs, log);
+
             File man = new File(root, "AndroidManifest.xml");
             // M262：优先用项目里的 AndroidManifest.xml 原文（aapt2 link 会直接读它，不再合成只含 ShellActivity 的清单）。
             // M263：项目清单缺 package 属性时自动补上（aapt2 正规清单必需，否则报 warning/error）。
@@ -691,6 +695,138 @@ public class BuildApkHelper {
             Log.e(TAG, "compileToDex fail", t);
             return "{\"ok\":false,\"step\":" + quote(step) + ",\"log\":" + quote(m + "\n" + log) + "}";
         }
+    }
+
+    /** M505：AppCompat 主题守卫。Activity 继承 AppCompat 但 app 主题 parent 是系统主题 → 运行必崩，这里在 aapt2 link 前把 parent 改成 AppCompat/MaterialComponents。 */
+    private void guardAppCompatTheme(File resDir, JSONArray javaSources, String manifestText, JSONArray libs, StringBuilder log) {
+        try {
+            // 1) 检测 AppCompat 使用
+            boolean usesAppCompat = false;
+            if (javaSources != null) {
+                for (int i = 0; i < javaSources.length(); i++) {
+                    JSONObject j = javaSources.optJSONObject(i);
+                    if (j == null) continue;
+                    String code = j.optString("code", "");
+                    if (code.contains("AppCompatActivity") || code.contains("FragmentActivity")
+                            || code.contains("AppCompatDelegate") || code.contains("AppCompatDialogFragment")) {
+                        usesAppCompat = true;
+                        break;
+                    }
+                }
+            }
+            if (!usesAppCompat) return; // 纯框架 Activity，系统主题合法，不动
+
+            // 2) 取 app 主题名（manifest <application android:theme="@style/XXX">）
+            String appTheme = extractAppThemeName(manifestText);
+
+            // 3) 有无 material 依赖（决定改写成 MaterialComponents 还是 AppCompat）
+            boolean hasMaterial = false;
+            if (libs != null) {
+                for (int k = 0; k < libs.length(); k++) {
+                    JSONObject lj = libs.optJSONObject(k);
+                    if (lj == null) continue;
+                    if (lj.optString("path", "").toLowerCase().contains("material")) { hasMaterial = true; break; }
+                }
+            }
+            String newParent = hasMaterial ? "Theme.MaterialComponents.Light.NoActionBar" : "Theme.AppCompat.Light.NoActionBar";
+
+            // 4) 遍历 resDir/values*/*.xml，改 name=appTheme（或 AppTheme）且 parent 是系统主题的 <style> parent
+            int fixed = 0;
+            java.io.File[] vals = resDir.listFiles();
+            if (vals == null) return;
+            for (java.io.File v : vals) {
+                if (!v.isDirectory()) continue;
+                if (!v.getName().startsWith("values")) continue; // 只动 values / values-vXX
+                java.io.File[] xmls = v.listFiles();
+                if (xmls == null) continue;
+                for (java.io.File xf : xmls) {
+                    if (!xf.getName().endsWith(".xml")) continue;
+                    String xml = readUtf8(xf);
+                    if (xml == null || xml.isEmpty()) continue;
+                    String target = (appTheme != null && !appTheme.isEmpty()) ? appTheme : "AppTheme";
+                    String fixedXml = rewriteThemeParent(xml, target, newParent);
+                    if (!fixedXml.equals(xml)) {
+                        writeUtf8(xf, fixedXml);
+                        fixed++;
+                        log.append("[M505] ").append(xf.getName()).append(" 里主题 ").append(target)
+                                .append(" 的 parent 原是系统主题（与 AppCompatActivity 冲突必崩），已改为 ").append(newParent).append('\n');
+                    }
+                }
+            }
+            if (fixed > 0) log.append("[M505] AppCompat 主题守卫：共修 ").append(fixed).append(" 处\n");
+        } catch (Throwable t) {
+            // 守卫失败不阻断打包，只记日志
+            log.append("[M505] 主题守卫异常（忽略）：").append(t.getMessage()).append('\n');
+        }
+    }
+
+    /** 从 manifest 文本取 <application android:theme="@style/XXX">，返 XXX；取不到返 null。 */
+    private static String extractAppThemeName(String manifestText) {
+        // M505：取 <application android:theme="@style/XXX"> 的 XXX；纯字符串，不用正则。
+        if (manifestText == null) return null;
+        int aStart = manifestText.indexOf("<application");
+        if (aStart < 0) return null;
+        // 只看 <application ...> 这一行/这一标签内的 android:theme（application 是单元素，attrs 在首个 > 前）
+        int aEnd = manifestText.indexOf('>', aStart);
+        if (aEnd < 0) aEnd = manifestText.length();
+        String appTag = manifestText.substring(aStart, aEnd + 1);
+        int tIdx = appTag.indexOf("android:theme=");
+        if (tIdx < 0) return null;
+        int q1 = appTag.indexOf('"', tIdx + "android:theme=".length());
+        if (q1 < 0) return null;
+        int q2 = appTag.indexOf('"', q1 + 1);
+        if (q2 < 0) return null;
+        String v = appTag.substring(q1 + 1, q2);
+        int slash = v.lastIndexOf('/');
+        int colon = v.lastIndexOf(':');
+        int cut = Math.max(slash, colon);
+        return (cut >= 0) ? v.substring(cut + 1) : v;
+    }
+
+    private static String rewriteThemeParent(String xml, String target, String newParent) {
+        // M505：纯字符串处理改 <style name="target"> 的 parent，不用正则（避免转义坑）。
+        //   ① parent 值以 @android: / android: 开头，或为空 → 换成 newParent
+        //   ② 没有 parent 属性 → 在 name="target" 后插 parent="newParent"
+        //   ③ 其它（AppCompat/Material 第三方）→ 原样
+        String open = "<style";
+        String nameKey = "name=\"" + target + "\"";
+        int i = xml.indexOf(nameKey);
+        // 往前找到该 style 的开标签 <style ...>
+        int openStart = xml.lastIndexOf(open, i);
+        if (openStart < 0) return xml;
+        int tagEnd = xml.indexOf('>', i);
+        if (tagEnd < 0) return xml;
+        String tag = xml.substring(openStart, tagEnd + 1);
+
+        String newTag;
+        boolean changed = false;
+        int pIdx = tag.indexOf("parent=");
+        if (pIdx >= 0) {
+            int qStart = tag.indexOf('"', pIdx + "parent=".length());
+            if (qStart >= 0) {
+                int qEnd = tag.indexOf('"', qStart + 1);
+                if (qEnd > qStart) {
+                    String val = tag.substring(qStart + 1, qEnd);
+                    if (val.startsWith("@android:") || val.startsWith("android:") || val.isEmpty()) {
+                        newTag = tag.substring(0, qStart + 1) + newParent + tag.substring(qEnd);
+                        changed = true;
+                    } else {
+                        newTag = tag; // 第三方 AppCompat/Material parent，保留
+                    }
+                } else {
+                    newTag = tag;
+                }
+            } else {
+                newTag = tag;
+            }
+        } else {
+            // 没有 parent：在 name="target" 之后插 parent="newParent"
+            int afterName = openStart + tag.indexOf(nameKey) + nameKey.length();
+            newTag = tag.substring(0, afterName) + " parent=\"" + newParent + "\"" + tag.substring(afterName);
+            changed = true;
+        }
+        if (!changed) return xml;
+        return xml.substring(0, openStart) + newTag + xml.substring(tagEnd + 1);
     }
 
     private String compileProjectJava(JSONArray javaSources, File root, File genDir,

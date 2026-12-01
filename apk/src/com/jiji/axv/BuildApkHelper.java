@@ -279,6 +279,15 @@ public class BuildApkHelper {
             linkArgs.add("--auto-add-overlay");
             linkArgs.add("--java"); linkArgs.add(genDir.getAbsolutePath());
             linkArgs.add("--custom-package"); linkArgs.add(pkg);
+            // M496：把 versionCode/versionName 写进 APK 清单（AGP 等价物，否则 Android「应用信息」不显示版本号）。
+            // 与 BuildConfig 同源（p.versionCode / p.versionName），缺省 1 / "1.0"
+            int linkVc = p.optInt("versionCode", 1);
+            if (linkVc <= 0) linkVc = 1;
+            String linkVn = p.optString("versionName", "");
+            if (linkVn.isEmpty()) linkVn = "1.0";
+            linkArgs.add("--version-code"); linkArgs.add(String.valueOf(linkVc));
+            linkArgs.add("--version-name"); linkArgs.add(linkVn);
+            log.append("写入包版本：versionCode=").append(linkVc).append(", versionName=").append(linkVn).append("\n");
             linkArgs.add(compiled.getAbsolutePath());
             if (aarCompiledZip != null) linkArgs.add(aarCompiledZip.getAbsolutePath());
             int c2;

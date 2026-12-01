@@ -700,7 +700,7 @@ public class BuildApkHelper {
             log.append("项目无 Java 源码：本次打包为布局壳（不运行任何逻辑）\n");
             return "none";
         }
-        String fingerprint = compileFingerprint(javaSources, resFiles, libs, androidxJars);
+        String fingerprint = compileFingerprint(javaSources, resFiles, libs, androidxJars, genDir);
         File cacheDir = new File(ctx.getCacheDir(), "intermediates/dxcache");
         if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) { /* ignore */ }
         File cacheFile = new File(cacheDir, fingerprint + ".d");
@@ -2066,7 +2066,7 @@ public class BuildApkHelper {
      *  换 aar 版本/加内置 androidx 后 java 没动会命中旧 dex → 漏编译（用户 12-01 指出）。
      *  源码仍每次全量进指纹（不变），只有「依赖真没变」才跳过。缓存文件自动换新名，旧缓存自然淘汰。 */
     private static String compileFingerprint(JSONArray javaSources, JSONArray resFiles, JSONArray libs,
-                                             java.util.List<String> androidxJars) {
+                                             java.util.List<String> androidxJars, File genDir) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-1");
             java.util.List<String> js = new java.util.ArrayList<>();
@@ -2112,7 +2112,19 @@ public class BuildApkHelper {
                     if (ab != null) md.update(hexSha1(ab).getBytes(StandardCharsets.UTF_8));
                 }
             }
-            md.update("m504".getBytes(StandardCharsets.UTF_8)); // 版本戳：M504 诊断版——旧缓存（不同指纹/未含库 R/库 R 值可能错）永不命中，强制重编 + 打 AppCompatTheme 数组值日志
+            md.update("m505".getBytes(StandardCharsets.UTF_8)); // 版本戳：M505 指纹含 R.java（根因修缓存）——旧缓存（不同指纹/未含库 R/库 R 值可能错）永不命中，强制重编 + 打 AppCompatTheme 数组值日志
+            // M504（根因修）：把生成的 R.java（app R + 20 个库 R）内容纳入指纹。
+            //  之前 M482 把 R 标量补成真 ID、M503c 生成库 R，但指纹不看 genDir → 直接命中旧缓存 → 新 R 没编进 dex，
+            //  dex 里 R$styleable.AppCompatTheme 数组还是旧 ID，跟新 resources.arsc 对不上 → 运行时报「not AppCompat theme」。
+            if (genDir != null) {
+                java.util.List<String> genRs = new java.util.ArrayList<>();
+                walkJava(genDir, genRs);
+                java.util.Collections.sort(genRs);
+                for (String gp : genRs) {
+                    String gt = readUtf8(new File(gp));
+                    md.update((gp + "\u0001" + (gt == null ? "" : gt)).getBytes(StandardCharsets.UTF_8));
+                }
+            }
             StringBuilder hex = new StringBuilder();
             for (byte b : md.digest()) hex.append(String.format("%02x", b));
             return hex.toString();

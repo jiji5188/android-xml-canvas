@@ -1767,13 +1767,20 @@ public class BuildApkHelper {
     private static java.util.List<String> extractMissingAttrs(String out) {
         java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
         if (out == null) return new java.util.ArrayList<>();
+        // M483：resource attr/xxx not found（引用了不存在的 attr 资源）
         java.util.regex.Pattern p = java.util.regex.Pattern
                 .compile("(?<![A-Za-z0-9_:])attr/([A-Za-z_][A-Za-z0-9_]*)");
+        // M497：attribute xxx (aka pkg:xxx) not found（XML 里用了未声明的属性；
+        //  典型：appcompat 的 color/*.xml 引用 app:alpha，而它自家 values 没声明 alpha）
+        java.util.regex.Pattern p2 = java.util.regex.Pattern
+                .compile("attribute\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(aka");
         for (String line : out.split("\n")) {
             if (!line.contains("error")) continue;
             if (!line.contains("not found") && !line.contains("not defined")) continue;
             java.util.regex.Matcher m = p.matcher(line);
             while (m.find()) set.add(m.group(1));
+            java.util.regex.Matcher m2 = p2.matcher(line);
+            while (m2.find()) set.add(m2.group(1));
         }
         return new java.util.ArrayList<>(set);
     }

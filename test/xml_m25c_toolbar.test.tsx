@@ -248,12 +248,12 @@ describe("Toolbar — 主要动作接线", () => {
 });
 
 describe("Toolbar — M316 运行 ▾ 菜单（模拟+编译合并为「界面预览」）", () => {
-  it("三项齐全且顺序固定", () => {
+  it("四项齐全且顺序固定（M491 加清理 build）", () => {
     const { runArr } = render();
-    expect(runArr.map((i) => i.label)).toEqual(["界面预览", "打包并运行", "签名打包发布"]);
+    expect(runArr.map((i) => i.label)).toEqual(["界面预览", "打包并运行", "签名打包发布", "清理 build 输出"]);
   });
 
-  it("Web 端（无 realRenderAvailable）：界面预览可用（走模拟 onRun），打包/签名禁用", () => {
+  it("Web 端（无 realRenderAvailable）：界面预览可用（走模拟 onRun），打包/签名/清理禁用", () => {
     const { p, runArr } = render({ realRenderAvailable: false, canBuildApk: false, canSign: false });
     const preview = runArr.find((i) => i.key === "run-preview");
     expect(preview?.disabled).toBeFalsy();
@@ -262,12 +262,14 @@ describe("Toolbar — M316 运行 ▾ 菜单（模拟+编译合并为「界面�
     expect(p.onRun).toHaveBeenCalledTimes(1);
     const build = runArr.find((i) => i.key === "run-build");
     const sign = runArr.find((i) => i.key === "run-sign");
+    const clean = runArr.find((i) => i.key === "run-clean");
     expect(build?.disabled).toBe(true);
     expect(sign?.disabled).toBe(true);
+    expect(clean?.disabled).toBe(true);
     expect(build?.disabledHint).toContain("APK");
   });
 
-  it("APK 端：界面预览走真机编译 onRealRender；有签名配置时三项均可用", () => {
+  it("APK 端：界面预览走真机编译 onRealRender；有签名配置时四项均可用", () => {
     const { p, runArr } = render({
       realRenderAvailable: true,
       onRealRender: vi.fn(),
@@ -275,15 +277,18 @@ describe("Toolbar — M316 运行 ▾ 菜单（模拟+编译合并为「界面�
       onBuildRun: vi.fn(),
       canSign: true,
       onSign: vi.fn(),
+      onCleanBuild: vi.fn(),
     });
     for (const it of runArr) expect(it.disabled, it.key).toBeFalsy();
     runArr.find((i) => i.key === "run-preview")!.onClick();
     runArr.find((i) => i.key === "run-build")!.onClick();
     runArr.find((i) => i.key === "run-sign")!.onClick();
+    runArr.find((i) => i.key === "run-clean")!.onClick();
     // APK 端 → 真机编译预览 → onRealRender（onRun 不应被误调）
     expect(p.onRealRender).toHaveBeenCalledTimes(1);
     expect(p.onRun).toHaveBeenCalledTimes(0);
     expect(p.onBuildRun).toHaveBeenCalledTimes(1);
     expect(p.onSign).toHaveBeenCalledTimes(1);
+    expect(p.onCleanBuild).toHaveBeenCalledTimes(1);
   });
 });

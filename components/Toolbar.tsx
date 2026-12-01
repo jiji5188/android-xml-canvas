@@ -51,6 +51,8 @@ export type ToolbarProps = {
   canBuildApk?: boolean;
   /** M290：一键打包（默认签名）并安装到本机 */
   onBuildRun?: () => void;
+  /** M491：清理 build 输出目录（共享 AndroidUIIDE/Project/build 里的历史 APK 产物） */
+  onCleanBuild?: () => void;
   onFormat: () => void;
   /** M140：历史版本快照面板（可选，不传就不画按钮） */
   onHistory?: () => void;
@@ -92,6 +94,7 @@ export function Toolbar(props: ToolbarProps) {
     onRealRender,
     canBuildApk,
     onBuildRun,
+    onCleanBuild,
     onFormat,
     onSign,
     canSign,
@@ -154,6 +157,15 @@ export function Toolbar(props: ToolbarProps) {
       disabled: !canSign || !canBuildApk,
       disabledHint: apkOnlyHint,
       onClick: () => onSign?.(),
+    },
+    {
+      key: "run-clean",
+      icon: "cleaning_services",
+      label: tt("清理 build 输出"),
+      hint: tt("删掉历史打包的 APK 产物，下次编译自动重建"),
+      disabled: !canBuildApk,
+      disabledHint: apkOnlyHint,
+      onClick: () => onCleanBuild?.(),
     },
   ];
 

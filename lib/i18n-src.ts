@@ -11,6 +11,12 @@ export type SrcDict = Record<string, string>;
 
 /** 英文 —— 简体中文原文 → English */
 export const SRC_EN: SrcDict = {
+  // M491：运行菜单「清理 build 输出」
+  "清理 build 输出": "Clean build output",
+  "删掉历史打包的 APK 产物，下次编译自动重建": "Delete leftover APKs from past builds; the directory is recreated on the next build",
+  "确定清空 build 输出目录？里面是历史打包生成的 APK；不影响项目源码，下次打包会自动重建。": "Clear the build output directory? It only holds APKs from past builds. Project sources are not affected; the directory is recreated on the next build.",
+  "已清空 build 输出目录": "Build output directory cleared",
+  "清理失败：{msg}": "Clean failed: {msg}",
   // M490：日志上报（无页面 UI），替换原「运行日志抽屉」文案
   "已注入运行日志上报（App 页面无界面）": "Runtime log reporting injected (no UI in the app)",
   "生成的 App 页面不再出现「日志」把手；运行日志/崩溃通过广播发回工具，进下方「运行日志」抽屉（工具与 App 同机安装时生效，Android 13+ 支持跨应用接收）。": "The generated app UI stays clean (no log handle). Runtime logs/crashes are broadcast back to the AXV tool and land in its run-log drawer (works when tool and app are on the same device; Android 13+ allows cross-app delivery).",

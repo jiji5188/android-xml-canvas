@@ -36,6 +36,7 @@ import {
 import { mergeResourceFragment, DEFAULT_RESOURCES } from "@/lib/xml/resources";
 import { buildResourceExtras, backfillDrawableXml, type ResourceExtras, type ResTreeDir, type ResTreeFile } from "@/lib/xml/resdir";
 import { useRIndex } from "@/components/use-r-index";
+import { useCleanBuild } from "@/components/use-clean-build";
 import { loadProjectResForDoc, loadProjectResIndexCached, mergeProjectExtras, invalidateProjectRes } from "@/lib/xml/project-res";
 import { collectProjectDex, numberDexFiles } from "@/lib/xml/project-dex";import { loadProjectJavaFiles } from "@/lib/xml/java-files";
 import { buildLexicon, type Lexicon } from "@/lib/xml/lexicon";
@@ -1484,6 +1485,9 @@ const allDrawableNames = useMemo(() => {
     await doBuildApk({ storeFile: "", storePass: "", alias: "", keyPass: "" });
   }, [doBuildApk]);
 
+  /** M491：运行菜单「清理 build 输出」→ use-clean-build.ts（删除共享 /AndroidUIIDE/Project/build 目录） */
+  const doCleanBuild = useCleanBuild({ canBuild: () => androidJavaToolchain.canBuild(), tr, flashNote });
+
   /** M36：当前打开项目的可写根（有则保存一律落进 <项目>/app/src/main/res/） */
   const projRoot = useMemo(() => projectSaveRoot(activeProject), [activeProject]);
 
@@ -2280,6 +2284,7 @@ const allDrawableNames = useMemo(() => {
         realRenderAvailable={realRenderAvailable}
         canBuildApk={androidJavaToolchain.canBuild()}
         onBuildRun={() => void doBuildAndRun()}
+        onCleanBuild={doCleanBuild}
         realRenderBusy={realRenderBusy}
         onRealRender={doRealRender}
         onFormat={doFormat}

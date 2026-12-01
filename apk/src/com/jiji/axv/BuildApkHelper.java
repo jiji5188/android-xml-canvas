@@ -388,8 +388,18 @@ public class BuildApkHelper {
 
             // M503：库代码（appcompat/material 等 aar）在运行时会引用「自己的 R 类」（androidx.appcompat.R$drawable 等）。
             //  aapt2 只生成了 applicationId 那一个 R，库的 R 类不在包里 → NoClassDefFoundError: Landroidx/appcompat/R$drawable。
-            //  这里给每个「带资源、且代码引用自身 R」的库包名补一份 R.java（用真 ID 表，内容同 app R 只换 package）。
-            generateLibraryRs(genDir, resTable, libs, pkg, log);
+            //  这里复用已补全的 app R.java（真 ID、含全部资源类型/名），复制成各库 namespace 的 R.java 一起编进 dex。
+            String appRText = null;
+            java.io.File appRFile = new java.io.File(genDir, pkg.replace('.', '/') + "/R.java");
+            if (appRFile.isFile()) appRText = readUtf8(appRFile);
+            if (appRText == null) { // 没匹配上 appPkg 目录的 R，取 genDir 里任意一份 R.java
+                java.util.List<String> anyR = new java.util.ArrayList<>();
+                walkJava(genDir, anyR);
+                for (String rp : anyR) {
+                    if (rp.endsWith("/R.java") || rp.endsWith("\\R.java")) { appRText = readUtf8(new java.io.File(rp)); break; }
+                }
+            }
+            generateLibraryRs(genDir, appRText, libs, pkg, log);
 
             // M489：生成 BuildConfig.java（AGP 等价物：同包引用 BuildConfig.VERSION_NAME/VERSION_CODE 的类要能编过）。
             //  只写 applicationId（pkg）一份，跟 AGP「只有 applicationId 包有 BuildConfig」一致；
@@ -1870,10 +1880,12 @@ public class BuildApkHelper {
      * 包里没这个类就 NoClassDefFoundError。这里把真 ID 表的每个资源类型/名字都写进各库 R（多余字段无害）。
      * 包名集合：app applicationId 之外的、当前 libs（aar/jar）里出现的库 namespace。
      */
-    private void generateLibraryRs(File genDir,
-                                   java.util.Map<String, java.util.LinkedHashMap<String, String>> resTable,
+    private void generateLibraryRs(File genDir, String appRText,
                                    JSONArray libs, String appPkg, StringBuilder log) {
-        if (resTable == null || resTable.isEmpty()) return;
+        if (appRText == null || appRText.isEmpty()) {
+            log.append("库 R.java 跳过：没拿到 app R.java 文本\n");
+            return;
+        }
         java.util.LinkedHashSet<String> namespaces = new java.util.LinkedHashSet<>();
         if (libs != null) {
             for (int i = 0; i < libs.length(); i++) {
@@ -1881,7 +1893,6 @@ public class BuildApkHelper {
                 if (lj == null) continue;
                 String path = lj.optString("path", "").toLowerCase();
                 String base = path.substring(path.lastIndexOf('/') + 1);
-                // 去掉版本后缀：appcompat-1.0.0 → appcompat；material-1.2.0 → material
                 int dash = base.lastIndexOf('-');
                 String art = (dash > 0) ? base.substring(0, dash) : base;
                 String ns = libArtifactToRPackage(art);
@@ -1903,28 +1914,19 @@ public class BuildApkHelper {
         int made = 0;
         for (String ns : namespaces) {
             try {
-                StringBuilder r = new StringBuilder();
-                r.append("// M503：AXV 设备端为库 ").append(ns).append(" 生成的 R（真 ID）\n");
-                r.append("package ").append(ns).append(";\n\npublic final class R {\n");
-                for (java.util.Map.Entry<String, java.util.LinkedHashMap<String, String>> te : resTable.entrySet()) {
-                    String type = te.getKey();
-                    if (!java.util.regex.Pattern.matches("[a-z]+", type)) continue; // 只认资源类型名
-                    r.append("  public static final class ").append(capitalize(type)).append(" {\n");
-                    for (java.util.Map.Entry<String, String> e : te.getValue().entrySet()) {
-                        r.append("    public static final int ").append(e.getKey())
-                         .append(" = ").append(e.getValue()).append(";\n");
-                    }
-                    r.append("  }\n");
-                }
-                r.append("}\n");
+                // 复用已 M482 补全的 app R.java（真 ID、含全部资源类型/名），只改 package 行复制给各库。
+                // appcompat 的 AppCompatDrawableManager.<clinit> 引用 androidx.appcompat.R$drawable，
+                // 这个 inner class 一定在（app R 里 drawable 段就在）→ 库里同名类可解析。
+                String body = appRText.replaceFirst("(?m)^package\\s+[\\w.]+\\s*;", "package " + ns + ";");
                 File dst = new File(genDir, ns.replace('.', '/') + "/R.java");
                 dst.getParentFile().mkdirs();
-                writeUtf8(dst, r.toString());
+                writeUtf8(dst, "// M503：AXV 设备端为库 " + ns + " 复制的 R（真 ID，内容同 app R）\n" + body);
                 made++;
             } catch (Throwable ignored) { /* 单个库 R 写失败不阻断，继续 */ }
         }
-        log.append("库 R.java 生成（真 ID）：").append(made).append(" 个库包\n");
+        log.append("库 R.java 生成（复制 app R）：").append(made).append(" 个库包\n");
     }
+
 
     /** M503：androidx 库 artifact 基名 → 该库 R 类所在的 namespace（只收带资源、会引用自身 R 的）。 */
     private static String libArtifactToRPackage(String art) {
@@ -1953,10 +1955,6 @@ public class BuildApkHelper {
         }
     }
 
-    private static String capitalize(String s) {
-        if (s == null || s.isEmpty()) return s;
-        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
-    }
 
     private static String patchRText(String text, String type, java.util.Map<String, String> entries) {
         if (text == null || entries == null || entries.isEmpty()) return text;
@@ -2094,7 +2092,7 @@ public class BuildApkHelper {
                     if (ab != null) md.update(hexSha1(ab).getBytes(StandardCharsets.UTF_8));
                 }
             }
-            md.update("m503".getBytes(StandardCharsets.UTF_8)); // 版本戳：旧缓存（不同指纹算法/未含库 R 类）永不命中——M503 新增库 R.java 必须重编进 dex
+            md.update("m503c".getBytes(StandardCharsets.UTF_8)); // 版本戳：旧缓存（不同指纹算法/未含库 R 类/库 R 为空类）永不命中——M503c 改为复制 app R（保证 inner class 在）必须重编
             StringBuilder hex = new StringBuilder();
             for (byte b : md.digest()) hex.append(String.format("%02x", b));
             return hex.toString();

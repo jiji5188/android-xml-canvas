@@ -11,7 +11,7 @@ import { compileModeOf, installApk, shareApkFile } from "@/lib/xml/native-apk";
 import { androidJavaToolchain } from "@/lib/plugin/toolchains/android-java";
 import { nativeBridge } from "@/lib/xml/native-save";
 import { projectSaveRoot, readAppGradle } from "@/lib/xml/project-save";
-import { parseGradlePackage } from "@/lib/xml/project-info";
+import { parseGradlePackage, parseGradleVersion } from "@/lib/xml/project-info";
 import { parseGradleDepsDetailed } from "@/lib/xml/gradle-deps";
 import { packageOf } from "@/lib/xml/new-project";
 import { collectProjectRes } from "@/lib/xml/res-collect";
@@ -609,6 +609,15 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
           releaseMode: typeof o.withShell === "boolean" ? !o.withShell : isRelease,
           libs: allBuildLibs.length ? allBuildLibs.map((l) => ({ path: l.rel, base64: l.base64 })) : undefined,
           rPackages: rPackagesFromSources(javaSources),
+          // M489：build.gradle 的 versionCode/versionName 传给设备端 → 生成 BuildConfig.java
+          //   （SettingsActivity 这类同包引用 BuildConfig.VERSION_NAME/VERSION_CODE 的类才能编过）
+          ...(() => {
+            const gv = gradlePkg ? parseGradleVersion(gradlePkg) : { versionCode: null, versionName: null };
+            return {
+              versionCode: gv.versionCode ?? 1,
+              versionName: gv.versionName ?? "1.0",
+            };
+          })(),
         });
         setApkResult(r);
         if (r.ok) {

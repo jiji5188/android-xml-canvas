@@ -38,6 +38,10 @@ export interface BuildApkInput {
   libs?: { path: string; base64: string }[];
   /** M272：项目里引用 R 的包名清单（多包共存/反编译工程），设备端给每个包复制一份 R.java */
   rPackages?: string[];
+  /** M489：versionCode（从 build.gradle defaultConfig 解析；设备端生成 BuildConfig.VERSION_CODE 用，缺省 1） */
+  versionCode?: number;
+  /** M489：versionName（从 build.gradle defaultConfig 解析；设备端生成 BuildConfig.VERSION_NAME 用，缺省 "1.0"） */
+  versionName?: string;
   /** M286：是否注入「运行日志抽屉」（日志/生命周期/崩溃），默认 false */
   axvLog?: boolean;
   /** M464（方案 A）：发布包模式 = 不注壳 dex / 不注 ShellActivity / 不注日志抽屉 → APK 与 gradle 构建等价。默认 false（带壳，老行为） */

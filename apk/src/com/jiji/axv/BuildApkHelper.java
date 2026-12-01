@@ -374,6 +374,29 @@ public class BuildApkHelper {
             }
             if (rPatched > 0) log.append("R.java 补全（真 ID）：").append(rPatched).append(" 份\n");
 
+            // M489：生成 BuildConfig.java（AGP 等价物：同包引用 BuildConfig.VERSION_NAME/VERSION_CODE 的类要能编过）。
+            //  只写 applicationId（pkg）一份，跟 AGP「只有 applicationId 包有 BuildConfig」一致；
+            //  其它包引用时自己 import <pkg>.BuildConfig。genDir 会被 compileProjectJava 的 walkJava 收进 ECJ 源码。
+            int vc = p.optInt("versionCode", 1);
+            if (vc <= 0) vc = 1;
+            String vn = p.optString("versionName", "");
+            if (vn.isEmpty()) vn = "1.0";
+            File bcFile = new File(new File(genDir, pkg.replace('.', '/')), "BuildConfig.java");
+            StringBuilder bc = new StringBuilder();
+            bc.append("// M489：AXV 设备端生成（等价 AGP BuildConfig）\n");
+            bc.append("package ").append(pkg).append(";\n\n");
+            bc.append("public final class BuildConfig {\n");
+            bc.append("    public static final boolean DEBUG = true;\n");
+            bc.append("    public static final String APPLICATION_ID = \"").append(pkg.replace("\\", "\\\\").replace("\"", "\\\"")).append("\";\n");
+            bc.append("    public static final String BUILD_TYPE = \"debug\";\n");
+            bc.append("    public static final String FLAVOR = \"\";\n");
+            bc.append("    public static final int VERSION_CODE = ").append(vc).append(";\n");
+            bc.append("    public static final String VERSION_NAME = \"").append(vn.replace("\\", "\\\\").replace("\"", "\\\"")).append("\";\n");
+            bc.append("}\n");
+            writeUtf8(bcFile, bc.toString());
+            log.append("BuildConfig.java 已生成（").append(pkg).append("，VERSION_CODE=").append(vc)
+                    .append(", VERSION_NAME=").append(vn).append("）\n");
+
             step = "pack";
             File packed = new File(outputsDir, "apk/packed.apk");
             java.util.List<byte[]> extraDex = new java.util.ArrayList<>();

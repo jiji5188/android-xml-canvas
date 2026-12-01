@@ -18,6 +18,21 @@ export function parseGradlePackage(text: string): { namespace: string | null; ap
   return { namespace: readKey(text, "namespace"), applicationId: readKey(text, "applicationId") };
 }
 
+/** M489：从 build.gradle 读 versionCode / versionName（设备端生成 BuildConfig 用）。
+ *  认 defaultConfig 的常见写法：`versionCode 250` / `versionCode = 250`、
+ *  `versionName "2.50"`（引号可省：`versionName 2.50`）。
+ *  读不到返回 null（调用方兜底 1 / "1.0"）。 */
+export function parseGradleVersion(text: string): { versionCode: number | null; versionName: string | null } {
+  const codeM = /(?<![\w])versionCode[ \t]*=?[ \t]*(\d+)/.exec(text);
+  const nameM =
+    /(?<![\w])versionName[ \t]*=?[ \t]*["']([^"']+)["']/.exec(text) ??
+    /(?<![\w])versionName[ \t]*=?[ \t]*(\d+(?:\.\d+){0,3})/.exec(text);
+  return {
+    versionCode: codeM ? parseInt(codeM[1], 10) : null,
+    versionName: nameM ? nameM[1] : null,
+  };
+}
+
 /** 读 `key "值"` / `key = "值"`。允许行内出现（`android { applicationId "x" }`），
  *  但 key 前面不能粘着 word char（避免 `my_namespace` 误命中） */
 function readKey(text: string, key: string): string | null {

@@ -1276,6 +1276,7 @@ const allDrawableNames = useMemo(() => {
     renameActiveFile,
     deleteActiveFile,
     closeActiveFile,
+    clearCrossProject,
   } = useXmlProjectFns(() => ({
     xml, setXml, project, setProject,
     histRef, syncHist, flushTextTimer,
@@ -1320,6 +1321,7 @@ const allDrawableNames = useMemo(() => {
     newProjIcon,
     setNewProjIcon,
     refreshWorkspace,
+    clearCrossProject,
   }));
 
   /** M311：改项目名/应用名（真改目录 + 同步 gradle/主题/manifest）→ components/use-project-rename.ts */

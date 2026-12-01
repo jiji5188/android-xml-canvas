@@ -453,6 +453,13 @@ export const NATIVE_ICON_DIRS = [
 
 const nativeMetaCache = new Map<string, ProjectMeta>();
 
+/** M486：跨项目切换时清 project-browse 的模块级缓存（nativeMetaCache 按 dirPath 键、
+ *  entryImageCache LRU 缩略图）。统一清一次避免旧项目图标 / meta 残留。 */
+export function clearProjectBrowseCache(): void {
+  nativeMetaCache.clear();
+  entryImageCache.clear();
+}
+
 /** M33：从目录列表里挑最合适的图标文件名（纯函数，可单测）
  *  只认图片扩展名；`ic_launcher.xml`（自适应图标）要排除 */
 export function pickIconFromNames(names: string[]): string | null {

@@ -11,8 +11,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { clearResIndex } from "@/lib/xml/res-index";
-import { invalidateNativeProjectCache } from "@/lib/xml/workspace";
+import { clearAllProjectCaches } from "@/lib/xml/clear-caches";
 import type { ResourceExtras } from "@/lib/xml/resdir";
 import {
   activeFile,
@@ -104,6 +103,8 @@ export interface XmlProjectFns {
   renameActiveFile: () => void;
   deleteActiveFile: () => void;
   closeActiveFile: () => void;
+  /** M486：清跨项目残留（resExtras / generatedDrawables / sampleValues） */
+  clearCrossProject: () => void;
 }
 
 export function useXmlProjectFns(getDeps: () => XmlProjectFnsDeps): XmlProjectFns {
@@ -299,8 +300,8 @@ export function useXmlProjectFns(getDeps: () => XmlProjectFnsDeps): XmlProjectFn
       D.setWsActiveName("");
       // M459：切项目时清理跨项目缓存——res-index 模块级 60s 缓存 + workspace 原生缓存，
       //  避免把上一个项目的资源索引 / 文件列表带进当前项目
-      clearResIndex();
-      invalidateNativeProjectCache();
+      // M486：统一清所有项目相关模块缓存（res-index / R 表 / shape / 工作区 / 项目 meta / 图标）
+      clearAllProjectCaches();
       // M466：切项目时清空上一项目的文件 tabs（Project.files），避免新页面还留着旧项目的已打开文件误导用户
       D.setProject({ name, files: [], activeId: "" });
       // M466：清跨项目残留资源（resExtras / generatedDrawables / sampleValues）
@@ -327,9 +328,8 @@ export function useXmlProjectFns(getDeps: () => XmlProjectFnsDeps): XmlProjectFn
   const openWsProject = useCallback(
     async (item: WsProject) => {
       D.setWsBusy(true);
-      // M459：打开新项目前清缓存（res-index 60s 模块缓存 + workspace 原生缓存）
-      clearResIndex();
-      invalidateNativeProjectCache();
+      // M486：打开新项目前统一清所有项目相关模块缓存
+      clearAllProjectCaches();
       try {
         if (item.kind === "file") {
           const r = await wsOpenProject(item);
@@ -560,5 +560,6 @@ export function useXmlProjectFns(getDeps: () => XmlProjectFnsDeps): XmlProjectFn
     renameActiveFile,
     deleteActiveFile,
     closeActiveFile,
+    clearCrossProject,
   };
 }

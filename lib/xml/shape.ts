@@ -58,6 +58,12 @@ export function androidAngleToCss(angle: number): number {
 
 const shapeCache = new Map<string, ReturnType<typeof parseLayoutXml>>();
 
+/** M486：跨项目切换时清 shape 解析缓存（key 是布局文本，同文本跨项目复用属正常，
+ *  但统一清一次更稳妥，避免旧项目大文本占着 LRU 槽位）。 */
+export function clearShapeCache(): void {
+  shapeCache.clear();
+}
+
 function parseCached(text: string) {
   const hit = shapeCache.get(text);
   if (hit !== undefined) return hit;

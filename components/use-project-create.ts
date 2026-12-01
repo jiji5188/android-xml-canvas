@@ -5,8 +5,7 @@
 
 import { useCallback } from "react";
 import { createProject } from "@/lib/xml/multi-file";
-import { clearResIndex } from "@/lib/xml/res-index";
-import { invalidateNativeProjectCache } from "@/lib/xml/workspace";
+import { clearAllProjectCaches } from "@/lib/xml/clear-caches";
 import {
   createAndroidProject,
   safeProjectName,
@@ -34,6 +33,8 @@ export interface ProjectCreateDeps {
   newProjIcon: { dataUrl: string; base64: string; mime: string } | null;
   setNewProjIcon: (v: any) => void;
   refreshWorkspace: (opts?: { quiet?: boolean }) => Promise<void>;
+  /** M486：清跨项目残留（resExtras / generatedDrawables / sampleValues），新建项目时调用 */
+  clearCrossProject?: () => void;
 }
 
 export function useProjectCreate(getDeps: () => ProjectCreateDeps) {
@@ -68,9 +69,11 @@ export function useProjectCreate(getDeps: () => ProjectCreateDeps) {
       ].join("\n");
 
       // 先把应用内状态切过去（落盘失败也不影响继续编辑）
-      // M459：新建项目也清缓存，避免上一个项目的 res-index / workspace 残留
-      clearResIndex();
-      invalidateNativeProjectCache();
+      // M486：新建项目统一清所有项目相关模块缓存（res-index / R 表 / shape / 工作区 / 项目 meta / 图标）
+      clearAllProjectCaches();
+      // M486：清跨项目残留的 React 状态（resExtras / generatedDrawables / sampleValues）
+      //   ——旧版漏了这条，新建后画布 / 资源树 / 示例 values 还留着上一个项目的数据
+      d.clearCrossProject?.();
       d.setProject((p: any) => ({ ...createProject(name, { name: "activity_main.xml", xml: tpl }), name }));
       d.setXmlAndTrack(tpl);
       d.setSelectedPath(null);

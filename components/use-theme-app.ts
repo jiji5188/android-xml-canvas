@@ -59,6 +59,42 @@ export function useThemeApp(projRoot: ProjectSaveRoot | null, getDeps: () => The
       setThemeApplying(true);
       const rel = "values/themes.xml";
       try {
+        // M485：系统组预设不写 themes.xml——manifest 不引用自定义 style 就自动走系统默认主题，
+        //  写文件反而引入撞值风险（M3 属性/与 styles.xml 同名）。选「系统」= 清除已有主题块（如无则不动）。
+        if (preset.group === "system") {
+          const cur = await readProjectFile(projRoot, rel).catch(() => "");
+          if (cur) {
+            const { text, removed } = removeThemeFromValues(cur, ["Theme.MyApp", "Theme.MyDialog"]);
+            if (removed.length > 0) {
+              await saveResFiles(projRoot, [{ path: rel, text }]);
+              D.setProjectRev((n) => n + 1);
+              D.bumpResCache();
+              D.setExportNote(
+                D.tr(
+                  "系统主题无需 themes.xml，已清除 {n}（回到系统默认）",
+                  "System theme needs no themes.xml; removed {n} (back to system default)",
+                  { n: removed.join(", ") },
+                ),
+              );
+            } else {
+              D.setExportNote(
+                D.tr(
+                  "系统主题无需 themes.xml（当前未写入自定义主题）",
+                  "System theme needs no themes.xml (no custom theme was written)",
+                ),
+              );
+            }
+          } else {
+            D.setExportNote(
+              D.tr(
+                "系统主题无需 themes.xml（项目里没有，保持干净）",
+                "System theme needs no themes.xml (none in project; left clean)",
+              ),
+            );
+          }
+          window.setTimeout(() => D.setExportNote(" "), 3200);
+          return;
+        }
         const cur = await readProjectFile(projRoot, rel);
         const base = cur ?? "";
         const next = writeThemeIntoValues(base, preset);

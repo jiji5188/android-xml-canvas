@@ -405,7 +405,7 @@ public class BuildApkHelper {
             //  下次崩溃时对照 resources.arsc 的 attr 真 ID 就能判「R 值对不对得上」。
             if (appRText != null) {
                 java.util.regex.Matcher m504 = java.util.regex.Pattern
-                        .compile("public static final int\[\] AppCompatTheme\\s*=\\s*\\{([^}]*)\\}", java.util.regex.DOTALL)
+                        .compile("public static final int\\[\\] AppCompatTheme\\s*=\\s*\\{([^}]*)\\}", java.util.regex.DOTALL)
                         .matcher(appRText);
                 if (m504.find()) {
                     String[] vals = m504.group(1).trim().split("[,\\s]+");

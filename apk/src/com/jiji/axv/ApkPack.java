@@ -54,15 +54,20 @@ public final class ApkPack {
         List<byte[]> datas = new ArrayList<byte[]>();
         List<Boolean> stores = new ArrayList<Boolean>();
 
-        names.add("classes.dex");
-        datas.add(dex);
-        stores.add(Boolean.FALSE);
+        // M501：发布模式 dex==null（不注壳 dex）——此时不能往包里塞一个空的 classes.dex（writeZip 里 crc32.update(null) 会 NPE：
+        // “Attempt to get length of null array”）。壳 dex 缺席时，用户项目 dex 从 classes.dex 起编。
+        int idx = 1;
+        if (dex != null && dex.length >= 8) {
+            names.add("classes.dex");
+            datas.add(dex);
+            stores.add(Boolean.FALSE);
+            idx = 2;
+        }
 
         if (extraDex != null) {
-            int idx = 2;
             for (byte[] d : extraDex) {
                 if (d == null || d.length < 8) continue;
-                names.add("classes" + idx + ".dex");
+                names.add(idx == 1 ? "classes.dex" : "classes" + idx + ".dex");
                 datas.add(d);
                 stores.add(Boolean.FALSE);
                 idx++;

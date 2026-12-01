@@ -552,9 +552,9 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
               undefined, undefined, undefined, "info");
           }
         } catch (e) { /* 预检查失败不阻断 */ }
-        // M298：有自定义 keystore = 发布包 → 不注入调试日志抽屉；没 keystore = 调试包 → 默认自动调试 keystore + 日志抽屉
+        // M298：有自定义 keystore = 发布包 → 不注入调试日志上报；没 keystore = 调试包 → 默认自动调试 keystore + 日志上报（M490 起无页面 UI）
         const isRelease = !!o.storeFile.trim();
-        // M286：往包里注入「运行日志抽屉」（provider + 生命周期/崩溃钩子 + 半屏抽屉）
+        // M286：往包里注入「运行日志上报」（provider + 生命周期/崩溃钩子）；M490：不再注入把手/抽屉 UI，日志走广播回工具
         // M287：编译前先自动修机械错（补 import / 修 R 大小写），修了什么写进日志
         let javaSourcesForBuild = javaSources;
         let axvLogOn = false;
@@ -578,16 +578,16 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
             const inj = injectAxvLogProvider(manifestTextForBuild, pkg);
             manifestTextForBuild = inj.text;
             axvLogOn = true;
-            pushBuildLog(true, tt("已注入运行日志抽屉"),
+            pushBuildLog(true, tt("已注入运行日志上报（App 页面无界面）"),
               inj.injected
-                ? tt("生成的 APK 左上角会多一个「▤ 日志」把手：运行你的 App 时点开就能看生命周期/崩溃/自定义日志，长按把手可隐藏。", {})
-                : tt("已生成日志类，但清单里没找到 <application> 无法挂上 provider（注入失败：{r}）。App 仍能跑，只是没有日志抽屉。", { r: String(inj.reason || "?") }),
+                ? tt("生成的 App 页面不再出现「日志」把手；运行日志/崩溃通过广播发回工具，进下方「运行日志」抽屉（工具与 App 同机安装时生效，Android 13+ 支持跨应用接收）。", {})
+                : tt("已生成日志类，但清单里没找到 <application> 无法挂上 provider（注入失败：{r}）。App 仍能跑，只是没有日志上报。", { r: String(inj.reason || "?") }),
               undefined, undefined, undefined, "info");
           } else {
             // M464（方案 A）：发布包 = 干净标准包（不注壳 dex、不注 ShellActivity、不注日志抽屉）→ 与 gradle 构建等价，
             // 用户拿去装到手机 / 发应用商店 / 用别的编辑器重新打包都能用
             pushBuildLog(true, tt("发布包模式（未注入调试日志）"),
-              tt("当前指定了自定义 keystore，按发布包处理：不注壳 dex、不注「▤ 日志」抽屉，包体与 gradle 构建等价。", {}),
+              tt("当前指定了自定义 keystore，按发布包处理：不注壳 dex、不注入日志上报，包体与 gradle 构建等价。", {}),
               undefined, undefined, undefined, "info");
           }
         }

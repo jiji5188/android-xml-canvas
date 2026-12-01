@@ -11,6 +11,11 @@ export type SrcDict = Record<string, string>;
 
 /** 英文 —— 简体中文原文 → English */
 export const SRC_EN: SrcDict = {
+  // M490：日志上报（无页面 UI），替换原「运行日志抽屉」文案
+  "已注入运行日志上报（App 页面无界面）": "Runtime log reporting injected (no UI in the app)",
+  "生成的 App 页面不再出现「日志」把手；运行日志/崩溃通过广播发回工具，进下方「运行日志」抽屉（工具与 App 同机安装时生效，Android 13+ 支持跨应用接收）。": "The generated app UI stays clean (no log handle). Runtime logs/crashes are broadcast back to the AXV tool and land in its run-log drawer (works when tool and app are on the same device; Android 13+ allows cross-app delivery).",
+  "已生成日志类，但清单里没找到 <application> 无法挂上 provider（注入失败：{r}）。App 仍能跑，只是没有日志上报。": "Log classes were generated, but no <application> was found in the manifest to attach the provider (injection failed: {r}). The app still runs, just without log reporting.",
+  "当前指定了自定义 keystore，按发布包处理：不注壳 dex、不注入日志上报，包体与 gradle 构建等价。": "Custom keystore detected: treated as a release build (no shell dex, no log reporting) — the APK is equivalent to a gradle build.",
   "跟随系统": "Follow system",
   // M338：themes.xml 结构化视图（样式节点 + 属性配置说明）
   "属性组": "Attribute group",

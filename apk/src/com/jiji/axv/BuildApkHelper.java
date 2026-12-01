@@ -2398,9 +2398,16 @@ public class BuildApkHelper {
         if (!out.equals(manifest)) {
             log.append("清单占位符替换：${applicationId} → ").append(pkg).append("\n");
         }
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\$\\{([A-Za-z_][\\w]*)}").matcher(out);
+        // M499：Java 正则里 \$ 是非法转义（$ 是锚点，字面量得写 \Q$\E，1.18.99 在这崩过）——改纯字符串扫描
         java.util.LinkedHashSet<String> left = new java.util.LinkedHashSet<>();
-        while (m.find()) left.add(m.group(1));
+        int i = out.indexOf("${");
+        while (i >= 0) {
+            int j = out.indexOf("}", i + 2);
+            if (j < 0) break;
+            String inner = out.substring(i + 2, j);
+            if (inner.matches("[A-Za-z_]\\w*")) left.add(inner);
+            i = out.indexOf("${", j);
+        }
         for (String n : left) {
             if (n.equals("applicationId")) continue;
             log.append("注意：清单里还有未解析的占位符 ${").append(n)

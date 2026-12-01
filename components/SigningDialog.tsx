@@ -231,6 +231,14 @@ export function SigningDialog({ gradleText, rootMissing, pkg, keystoreExists, ap
     <div className="axv-saveas-mask" role="dialog" aria-label={tt("签名与发布")}>
       <div className="axv-sign-card" style={{ maxWidth: 420 }}>
         <h3 style={{ margin: "0 0 12px", fontSize: 15 }}>{tt("签名与发布")}</h3>
+        {/* M500：签名信息折叠区（默认收起，打开弹窗不再撑爆屏高；展开后可填） */}
+        <details className="axv-sign-fold">
+          <summary>
+            {tt("签名信息")}
+            <span className="axv-sign-fold-sum">
+              {((alias || "release") + " · " + ((storeFile || "").split("/").pop() || storeFile || "") + " · " + ((v1 ? "v1 " : "") + (v2 ? "v2 " : "") + (v3 ? "v3" : "")).trim() || "未选")}
+            </span>
+          </summary>
         <div className="axv-sign-row">
           <label>{tt("别名（alias）")}</label>
           <input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="release" />
@@ -310,11 +318,19 @@ export function SigningDialog({ gradleText, rootMissing, pkg, keystoreExists, ap
           </div>
         </div>
         {err && <div className="axv-sign-err" role="alert">{err}</div>}
+        </details>
 
-        {/* M189：版本信息 */}
+        {/* M189：版本信息 → M500 折叠区（默认收起；展开才显示输入项） */}
         {baseText ? (
-          <>
-            <div className="axv-sign-sep">{tt("版本信息")}</div>
+          <details className="axv-sign-fold">
+            <summary>
+              {tt("版本信息")}
+              <span className="axv-sign-fold-sum">
+                {versionCode} · {versionName}
+                {issues.some((it) => it.level === "error") ? " · ⚠" : ""}
+              </span>
+            </summary>
+            <div style={{ padding: "4px 2px 0" }}>
             <div className="axv-sign-row">
               <label>{tt("versionCode")}</label>
               <div style={{ display: "flex", gap: 8 }}>
@@ -378,7 +394,8 @@ export function SigningDialog({ gradleText, rootMissing, pkg, keystoreExists, ap
                 </button>
               </div>
             )}
-          </>
+            </div>
+          </details>
         ) : null}
         {stored && !prefill ? (
           <div className="axv-sign-hint">

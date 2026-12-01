@@ -157,6 +157,45 @@
   border-top: 1px solid var(--axv-outline, #333);
   padding-top: 10px;
 }
+
+/* M500：签名/版本信息折叠区（默认收起，打开弹窗不再撑爆屏高；老 WebView 不支持 details 时自动退化为常开） */
+.axv-sign-fold {
+  margin-top: 10px;
+}
+.axv-sign-fold > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--axv-text-2, #999);
+  border-top: 1px solid var(--axv-outline, #333);
+  padding: 8px 2px 4px;
+}
+.axv-sign-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.axv-sign-fold > summary::before {
+  content: "▸";
+  font-size: 10px;
+  color: var(--axv-text-2, #999);
+}
+.axv-sign-fold[open] > summary::before {
+  content: "▾";
+}
+.axv-sign-fold-sum {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--axv-text-2, #999);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 58%;
+}
 .axv-sign-meta {
   font-size: 11px;
   color: var(--axv-text-2, #999);

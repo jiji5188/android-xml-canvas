@@ -1902,24 +1902,26 @@ public class BuildApkHelper {
         if (namespaces.isEmpty()) return;
         int made = 0;
         for (String ns : namespaces) {
-            StringBuilder r = new StringBuilder();
-            r.append("// M503：AXV 设备端为库 ").append(ns).append(" 生成的 R（真 ID）\n");
-            r.append("package ").append(ns).append(";\n\npublic final class R {\n");
-            for (java.util.Map.Entry<String, java.util.LinkedHashMap<String, String>> te : resTable.entrySet()) {
-                String type = te.getKey();
-                if (!java.util.regex.Pattern.matches("[a-z]+", type)) continue; // 只认资源类型名
-                r.append("  public static final class ").append(capitalize(type)).append(" {\n");
-                for (java.util.Map.Entry<String, String> e : te.getValue().entrySet()) {
-                    r.append("    public static final int ").append(e.getKey())
-                     .append(" = ").append(e.getValue()).append(";\n");
+            try {
+                StringBuilder r = new StringBuilder();
+                r.append("// M503：AXV 设备端为库 ").append(ns).append(" 生成的 R（真 ID）\n");
+                r.append("package ").append(ns).append(";\n\npublic final class R {\n");
+                for (java.util.Map.Entry<String, java.util.LinkedHashMap<String, String>> te : resTable.entrySet()) {
+                    String type = te.getKey();
+                    if (!java.util.regex.Pattern.matches("[a-z]+", type)) continue; // 只认资源类型名
+                    r.append("  public static final class ").append(capitalize(type)).append(" {\n");
+                    for (java.util.Map.Entry<String, String> e : te.getValue().entrySet()) {
+                        r.append("    public static final int ").append(e.getKey())
+                         .append(" = ").append(e.getValue()).append(";\n");
+                    }
+                    r.append("  }\n");
                 }
-                r.append("  }\n");
-            }
-            r.append("}\n");
-            File dst = new File(genDir, ns.replace('.', '/') + "/R.java");
-            dst.getParentFile().mkdirs();
-            writeUtf8(dst, r.toString());
-            made++;
+                r.append("}\n");
+                File dst = new File(genDir, ns.replace('.', '/') + "/R.java");
+                dst.getParentFile().mkdirs();
+                writeUtf8(dst, r.toString());
+                made++;
+            } catch (Throwable ignored) { /* 单个库 R 写失败不阻断，继续 */ }
         }
         log.append("库 R.java 生成（真 ID）：").append(made).append(" 个库包\n");
     }

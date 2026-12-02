@@ -420,6 +420,13 @@ export function docBrief(
 
 const CODE_ACTIONS: QuickActionDef[] = [
   {
+    id: "structure",
+    label: "分析类结构",
+    prompt:
+      "分析这个类的结构：按 类 → 内部类 → 方法 的层级列出全部内部类、方法、关键字段，每项一句话说明职责。用列表输出，不要整份重贴代码。",
+    wantsXml: false,
+  },
+  {
     id: "explain",
     label: "解释这段代码",
     prompt: "用不超过 5 条要点说明这段代码在做什么、依赖哪些外部状态、有哪些隐含前提。只讲逻辑，不要贴整份代码。",

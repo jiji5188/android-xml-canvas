@@ -313,7 +313,7 @@ export function contextPreamble(ctx: AiContext, maxXmlChars = 12000): string {
   return parts.join("\n\n");
 }
 
-export type AiQuickAction = "explain" | "optimize" | "fix" | "add";
+export type AiQuickAction = "explain" | "optimize" | "fix" | "add" | "structure"; // M519：structure = 分析类结构（内部类/方法）
 
 /** 这次快捷指令想让 AI 干什么：auto=自己判 / xml=整份重写 / edit=走 patch 局部改（M64j/A5） */
 export type AiQuickIntent = "auto" | "xml" | "edit";

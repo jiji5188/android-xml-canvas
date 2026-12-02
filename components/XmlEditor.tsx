@@ -1470,22 +1470,10 @@ const allDrawableNames = useMemo(() => {
   const [debugPanelOpen, setDebugPanelOpen] = useState(false);
   const [debugEntry, setDebugEntry] = useState<{ cls: string; method: string } | null>(null);
   const triggerDebugRun = useCallback(
-    async (opt?: {
-      entryClass?: string;
-      entryMethod?: string;
-      scaffold?: DebugScaffoldTarget;
-    }) => {
+    async (opt?: { entryClass?: string; entryMethod?: string; scaffold?: DebugScaffoldTarget }) => {
       setDebugPanelOpen(true);
-      if (opt?.scaffold) {
-        setDebugEntry({ cls: opt.scaffold.cls, method: "main" });
-      } else if (opt) {
-        setDebugEntry({ cls: opt.entryClass || "", method: opt.entryMethod || "" });
-      }
-      await doDebugRun({
-        entryClass: opt?.entryClass,
-        entryMethod: opt?.entryMethod,
-        scaffold: opt?.scaffold,
-      });
+      setDebugEntry(opt?.scaffold ? { cls: opt.scaffold.cls, method: "main" } : { cls: opt?.entryClass || "", method: opt?.entryMethod || "" });
+      await doDebugRun({ entryClass: opt?.entryClass, entryMethod: opt?.entryMethod, scaffold: opt?.scaffold });
     },
     [doDebugRun],
   );

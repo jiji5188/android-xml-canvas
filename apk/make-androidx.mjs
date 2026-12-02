@@ -29,6 +29,7 @@ const WANT = [
   "constraintlayout-1.0.0",
   "coordinatorlayout-1.0.0",
   "core-1.0.0",
+  "core-common-2.0.0",
   "cursoradapter-1.0.0",
   "customview-1.0.0",
   "documentfile-1.0.0",
@@ -93,12 +94,20 @@ function findInModules(name) {
   const m = /^(.+)-(\d+(?:\.\d+){1,3})(?:-\d+)?$/.exec(name); // artifact-version(-build)
   const art = m ? m[1] : name;
   const wantVer = m ? m[2] : "";
-  const groupDir = path.join(m2Dir, "androidx." + art.split("-")[0]);
-  // M506：组名也可能是 com.google.android.material 之类（material）——先按 androidx. 找，再放宽。
-  const groups = [groupDir, path.join(m2Dir, "com.google.android.material", art)].filter(g => fs.existsSync(g));
-  for (const gdir of groups) {
+  const first = art.split("-")[0];
+  // M506b：group 可能不止 androidx.<first>——arch 类制品在 androidx.arch.<first>（core-common/lifecycle-*）。
+  //   候选组依次试：androidx.<first> → androidx.arch.<first> → com.google.android.material。
+  const groupDirs = [
+    "androidx." + first,
+    "androidx.arch." + first,
+    "com.google.android.material",
+  ].map(g => path.join(m2Dir, g)).filter(g => fs.existsSync(g));
+  for (const gdir of groupDirs) {
+    // 只走「严格匹配 artifact 名」的子目录。旧逻辑 startDir=gdir（组目录）会让 core-common 在
+    // androidx.core 组里 DFS 抓到 core/ 下的 core-1.0.0.aar（同组另一 artifact）→ 张冠李戴。
     const artDir = path.join(gdir, art);
-    const startDir = fs.existsSync(artDir) ? artDir : gdir;
+    if (!fs.existsSync(artDir)) continue; // 这个组里没有该 artifact → 试下一个候选组
+    const startDir = artDir;
     // M506：优先收 .aar（带 res/values，aapt2 才能出 styleable/attr 真 ID）；
     //   纯 java 库没有 .aar 时才落 .jar。同组下多个版本：优先匹配 WANT 里声明的版本，其次最高版。
     const cands = [];

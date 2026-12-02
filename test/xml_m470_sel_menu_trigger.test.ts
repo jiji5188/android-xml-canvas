@@ -84,12 +84,13 @@ describe("M511 长按松手才弹 + 拖选隐藏 + 原生粘贴", () => {
     expect(SEL_MENU_LONGPRESS_FALLBACK_MS).toBeLessThanOrEqual(2000);
   });
 
-  it("contextmenu 不再直接弹：手指按着时走挂起 + 兜底", () => {
+  it("contextmenu 不再直接弹：手指按着时走挂起 + 兜底；鼠标右键立即弹（M513 后结构）", () => {
     // 旧写法 onCtx 里无条件 openCtxMenu 被换成挂起
     expect(SRC).toContain("longPressPending.current = true");
     expect(SRC).toContain("SEL_MENU_LONGPRESS_FALLBACK_MS");
-    // 桌面右键（无 pointerdown）仍直接弹
-    expect(SRC).toMatch(/if \(!selPointerDown\.current\)\s*{\s*openCtxMenu\(e\.clientX, e\.clientY\);/);
+    // 桌面右键（鼠标）立即 settle；触摸走 waitSel 等选区
+    expect(SRC).toContain('if (lastPtrType.current === "mouse")');
+    expect(SRC).toContain("if (!selPointerDown.current) openCtxMenu(x, y);");
   });
 
   it("选区变化时若菜单已开 → 先隐藏", () => {

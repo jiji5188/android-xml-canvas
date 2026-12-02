@@ -17,10 +17,11 @@ describe("M63j 函数列表跳行的移动端收面板", () => {
     expect(body).toMatch(new RegExp(`if\\s*\\(\\s*${D}isMobile\\s*\\)\\s*${D}setRightOpen\\(false\\)`));
   });
 
-  it("手机上还会先切到「代码」tab", () => {
+  it("M63j：手机端会收起右侧面板；M517b：任何端都先切到「代码」tab", () => {
     const body = src.slice(src.indexOf("const jumpToCodeLine"), src.indexOf("const jumpToCodeLine") + 600);
-    expect(body).toMatch(new RegExp(`${D}mobileTab\\s*!==\\s*"xml"`));
+    // M517b：不再要求 mobileTab !== "xml" 的守卫 —— 桌面端也要无条件切（点构建错误后不用再手动切 tab）
     expect(body).toContain('setMobileTab("xml")');
+    expect(body).not.toMatch(new RegExp(`if\\s*\\(\\s*${D}isMobile\\s*&&\\s*${D}mobileTab`));
   });
 
   it("跳行仍然走 requestAnimationFrame（等编辑器挂载）", () => {

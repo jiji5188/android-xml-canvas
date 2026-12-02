@@ -97,10 +97,11 @@ export function useCodeNav(getDeps: () => CodeNavDeps): CodeNavResult {
     });
   }, []);
 
-  /** M61：函数列表 → 跳行（手机上先切到「代码」页，等一帧编辑器挂载后再跳） */
+  /** M61：函数列表 / 构建日志错误 → 跳行（先把代码页切到前台，等一帧编辑器挂载后再跳）
+   *  M517b：以前只在手机端切 tab，桌面/大屏点错误后代码仍在后台 tab，用户还得手动切 → 改为无条件切。 */
   const jumpToCodeLine = useCallback(
     (line: number) => {
-      if (D.isMobile && D.mobileTab !== "xml") D.setMobileTab("xml");
+      D.setMobileTab("xml");
       // M63j：手机端跳完就收起右侧面板，把屏幕让给代码（桌面端保持面板不关）
       if (D.isMobile) D.setRightOpen(false);
       requestAnimationFrame(() => {

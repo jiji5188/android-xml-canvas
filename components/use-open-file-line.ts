@@ -25,6 +25,8 @@ export interface OpenFileLineDeps {
   setExportNote: (v: string) => void;
   /** 项目文件 IO（M517：用于按文件名反查 rel；缺省时退回旧行为） */
   aiFileIo?: AiFileIo | null;
+  /** M517b：跳转后收起日志抽屉，不然代码被挡在底下还得手动切回去 */
+  closeDrawer?: () => void;
   /** i18n */
   tt: (key: string, vars?: Record<string, string | number>) => string;
 }
@@ -110,7 +112,10 @@ export function makeOpenFileLine(D: OpenFileLineDeps): (locFile: string, line: n
     const locBase = baseName(locFile);
     // 当前打开的就是这个文件（构建日志只有裸文件名，按 basename 比）
     if (D.openRel && baseName(D.openRel) === locBase) {
-      if (line > 0) D.jumpToCodeLine(line);
+      if (line > 0) {
+        D.closeDrawer?.();
+        D.jumpToCodeLine(line);
+      }
       return;
     }
     const target = await resolveLocRel(D.aiFileIo, src, locFile);
@@ -124,6 +129,9 @@ export function makeOpenFileLine(D: OpenFileLineDeps): (locFile: string, line: n
       window.setTimeout(() => D.setExportNote(" "), 3000);
       return;
     }
-    if (line > 0) D.jumpToCodeLine(line);
+    if (line > 0) {
+      D.closeDrawer?.();
+      D.jumpToCodeLine(line);
+    }
   };
 }

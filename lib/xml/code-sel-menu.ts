@@ -36,3 +36,12 @@ export const SEL_MENU_SETTLE_MS = 350;
 
 /** 手指抬起后等一帧量选区坐标的延迟（选区在 DOM 里落定再量才准） */
 export const SEL_MENU_AFTER_UP_MS = 60;
+
+/** M511：长按（contextmenu）已触发但迟迟收不到 pointerup 时的兜底弹出延迟 */
+export const SEL_MENU_LONGPRESS_FALLBACK_MS = 800;
+
+/** M511：选区变化过程中是否应该先把已打开的菜单藏起来（拖手柄/正改选区） */
+export function shouldHideMenuOnSelChange(g: { menuOpen: boolean; suppressed: boolean }): boolean {
+  if (g.suppressed) return false; // 程序自身改选区（全选/粘贴）不动菜单
+  return g.menuOpen;
+}

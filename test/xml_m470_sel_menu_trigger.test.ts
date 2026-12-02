@@ -5,7 +5,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { SEL_MENU_AFTER_UP_MS, SEL_MENU_SETTLE_MS, shouldOpenSelMenu } from "@/lib/xml/code-sel-menu";
+import {
+  SEL_MENU_AFTER_UP_MS,
+  SEL_MENU_SETTLE_MS,
+  SEL_MENU_LONGPRESS_FALLBACK_MS,
+  shouldOpenSelMenu,
+  shouldHideMenuOnSelChange,
+} from "@/lib/xml/code-sel-menu";
 
 const ok = {
   selectionEmpty: false,
@@ -60,5 +66,42 @@ describe("M470 CodeEditor 触发逻辑（源码护栏）", () => {
 
   it("「全选」会抑制本次 selectionchange 触发的菜单", () => {
     expect(SRC).toContain("selMenuSuppressed.current = true");
+  });
+});
+
+describe("M511 长按松手才弹 + 拖选隐藏 + 原生粘贴", () => {
+  const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
+  const NSRC = readFileSync(path.join(process.cwd(), "lib/xml/native-save.ts"), "utf8");
+
+  it("shouldHideMenuOnSelChange：菜单开着且非程序选区 → 隐藏；程序选区 → 不隐藏", () => {
+    expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: false })).toBe(true);
+    expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: true })).toBe(false);
+    expect(shouldHideMenuOnSelChange({ menuOpen: false, suppressed: false })).toBe(false);
+  });
+
+  it("长按兜底延迟存在且合理（收不到 pointerup 时才弹）", () => {
+    expect(SEL_MENU_LONGPRESS_FALLBACK_MS).toBeGreaterThanOrEqual(500);
+    expect(SEL_MENU_LONGPRESS_FALLBACK_MS).toBeLessThanOrEqual(2000);
+  });
+
+  it("contextmenu 不再直接弹：手指按着时走挂起 + 兜底", () => {
+    // 旧写法 onCtx 里无条件 openCtxMenu 被换成挂起
+    expect(SRC).toContain("longPressPending.current = true");
+    expect(SRC).toContain("SEL_MENU_LONGPRESS_FALLBACK_MS");
+    // 桌面右键（无 pointerdown）仍直接弹
+    expect(SRC).toMatch(/if \(!selPointerDown\.current\)\s*{\s*openCtxMenu\(e\.clientX, e\.clientY\);/);
+  });
+
+  it("选区变化时若菜单已开 → 先隐藏", () => {
+    expect(SRC).toContain("shouldHideMenuOnSelChange");
+    expect(SRC).toContain("closeCtxMenuRef.current();");
+  });
+
+  it("粘贴优先走原生读剪贴板（APK 壳）", () => {
+    expect(SRC).toContain("readClipboardNative");
+    expect(NSRC).toContain("export function readClipboardNative");
+    // 原生桥读不到时仍会降级到 Clipboard API / execCommand
+    expect(SRC).toContain("navigator.clipboard.readText");
+    expect(SRC).toContain("execCommand(\"paste\")");
   });
 });

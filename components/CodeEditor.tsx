@@ -14,7 +14,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t as tt } from "@/lib/i18n-src";
 import { diagRanges as calcDiagRanges, type DiagInfo } from "@/lib/xml/diag-deco";
 import { symbolDoc } from "@/lib/xml/java-doc";
-import { SEL_MENU_AFTER_UP_MS, SEL_MENU_SETTLE_MS, shouldOpenSelMenu } from "@/lib/xml/code-sel-menu";
+import { readClipboardNative } from "@/lib/xml/native-save";
+import { SEL_MENU_AFTER_UP_MS, SEL_MENU_SETTLE_MS, SEL_MENU_LONGPRESS_FALLBACK_MS, shouldOpenSelMenu, shouldHideMenuOnSelChange } from "@/lib/xml/code-sel-menu";
 import { codeHint } from "@/lib/xml/diag-hints";
 import { useOutsidePointerdown } from "./use-outside-pointerdown";
 import { Compartment, EditorState, Prec, Range, RangeSet, SelectionRange, StateEffect, StateField } from "@codemirror/state";
@@ -754,6 +755,9 @@ export function CodeEditor({
   const selPointerDown = useRef(false);
   const selMenuTimer = useRef<number | null>(null);
   const selMenuSuppressed = useRef(false);
+  /** M511：长按（contextmenu）后等松手才弹——若一直收不到 pointerup 的兜底计时 + 「已挂起」标记 */
+  const longPressPending = useRef(false);
+  const longPressFallbackTimer = useRef<number | null>(null);
   /** M471：粘贴失败提示（拿不到剪贴板内容时，不静默） */
   const [pasteNote, setPasteNote] = useState<string | null>(null);
   const pasteNoteTimer = useRef<number | null>(null);
@@ -864,14 +868,17 @@ export function CodeEditor({
       closeCtxMenu();
       return;
     }
-    // ① Clipboard API（https / 已授权环境）
-    let text = "";
-    try {
-      text = await navigator.clipboard.readText();
-    } catch {
-      text = "";
+    // ① 原生桥（APK 壳）：WebView 里 navigator.clipboard.readText 拿不到，必须走 ClipboardManager
+    let text = readClipboardNative() || "";
+    // ② Clipboard API（浏览器 https / 已授权环境）
+    if (!text) {
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        text = "";
+      }
     }
-    // ② 系统剪贴板：焦点必须真正落在临时 textarea 上才触发（否则贴到别处）
+    // ③ 系统剪贴板：焦点必须真正落在临时 textarea 上才触发（否则贴到别处）
     if (!text) {
       let fa = pasteFallbackRef.current;
       if (!fa) {
@@ -1034,9 +1041,19 @@ export function CodeEditor({
       selPointerDown.current = true;
       clearTimer();
     };
+    const clearLp = () => {
+      longPressPending.current = false;
+      if (longPressFallbackTimer.current !== null) {
+        window.clearTimeout(longPressFallbackTimer.current);
+        longPressFallbackTimer.current = null;
+      }
+    };
     const onUp = (e: PointerEvent) => {
       selPointerDown.current = false;
       clearTimer();
+      // M511：长按挂起过（contextmenu 已发）→ 松手这一刻才真正弹菜单；同时清掉兜底计时
+      const wasPending = longPressPending.current;
+      clearLp();
       if (!gate()) return;
       // 等选区在 DOM 里落定再量坐标（否则 coordsAtPos 可能还是旧的一帧）
       window.setTimeout(() => {
@@ -1047,6 +1064,7 @@ export function CodeEditor({
     const onCancel = () => {
       selPointerDown.current = false;
       clearTimer();
+      clearLp();
     };
     /* 拖选时手指可能在编辑器外抬起/开始 → host 上收不到事件，「按住」状态会卡住，
      * 用 window 兜底重置（只重置不弹，避免点工具栏时误弹） */
@@ -1063,10 +1081,34 @@ export function CodeEditor({
       if (!selPointerDown.current || !outOfHost(e.target)) return;
       selPointerDown.current = false;
       clearTimer();
+      // M511：若长按挂起过且松手发生在编辑器外（拖手柄），也要在这弹
+      if (longPressPending.current) {
+        clearLp();
+        if (!gate()) return;
+        window.setTimeout(() => {
+          if (selPointerDown.current || !gate()) return;
+          openCtxMenuAtSelection({ x: e.clientX, y: e.clientY });
+        }, SEL_MENU_AFTER_UP_MS);
+      }
     };
+    /* M511：长按（contextmenu）——不立即弹（否则拖选时菜单盖住正文）。
+     * 只在「手指还按着」时挂起，等松手（onUp / onWinUp）再弹；桌面右键（无 pointerdown）仍直接弹。
+     * 收不到 pointerup 的个别 WebView 用 800ms 兜底。 */
     const onCtx = (e: MouseEvent) => {
       e.preventDefault();
-      openCtxMenu(e.clientX, e.clientY);
+      if (!selPointerDown.current) {
+        openCtxMenu(e.clientX, e.clientY);
+        return;
+      }
+      longPressPending.current = true;
+      if (longPressFallbackTimer.current !== null) window.clearTimeout(longPressFallbackTimer.current);
+      longPressFallbackTimer.current = window.setTimeout(() => {
+        longPressFallbackTimer.current = null;
+        longPressPending.current = false;
+        selPointerDown.current = false;
+        if (!gate()) return;
+        openCtxMenuAtSelection({ x: e.clientX, y: e.clientY });
+      }, SEL_MENU_LONGPRESS_FALLBACK_MS);
     };
     // 选区变化兜底：拖选择手柄/双击选词时，pointerup 不一定落在编辑器上
     const onSelChange = () => {
@@ -1083,6 +1125,10 @@ export function CodeEditor({
       const node = s.getRangeAt(0).commonAncestorContainer;
       const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
       if (!el || !host.contains(el)) return; // 选区在别处，不管
+      // M511：菜单已开着时，拖动选择手柄/光标移动中先隐藏，松手（选区不再变）后再弹
+      if (shouldHideMenuOnSelChange({ menuOpen: ctxMenuRef.current !== null, suppressed: false })) {
+        closeCtxMenuRef.current();
+      }
       if (!gate()) return;
       clearTimer();
       selMenuTimer.current = window.setTimeout(() => {
@@ -1109,6 +1155,7 @@ export function CodeEditor({
       window.removeEventListener("pointerup", onWinUp, true);
       window.removeEventListener("pointercancel", onWinUp, true);
       clearTimer();
+      clearLp();
     };
   }, [openCtxMenu, openCtxMenuAtSelection]);
 

@@ -10,6 +10,8 @@ export interface AxvNativeBridge {
   saveFile(name: string, mime: string, base64: string): string;
   /** 复制到系统剪贴板（ClipboardManager）；返回 "ok" 或 "err:<原因>" */
   copyText?(text: string): string;
+  /** M511：读系统剪贴板（WebView 里 navigator.clipboard.readText 不可用，走原生）；空/无权限返回空串 */
+  readClipboard?(): string | null;
   /** 当前工作目录的人类可读名称，如「下载/XML画板」 */
   getWorkspace(): string;
   /** 弹出系统文件夹选择器，选完即成为新的默认工作目录 */
@@ -185,6 +187,18 @@ export function copyTextNative(text: string): boolean {
     return typeof r === "string" && r.startsWith("ok");
   } catch {
     return false;
+  }
+}
+
+/** M511：原生读剪贴板（APK 壳）；不是原生壳或壳没有 readClipboard 时返回 null，调用方继续降级 */
+export function readClipboardNative(): string | null {
+  const b = nativeBridge();
+  if (!b || typeof b.readClipboard !== "function") return null;
+  try {
+    const r = b.readClipboard();
+    return typeof r === "string" ? r : null;
+  } catch {
+    return null;
   }
 }
 

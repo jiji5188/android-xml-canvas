@@ -1017,6 +1017,25 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** JS 侧读取剪贴板文本（WebView 的 navigator.clipboard.readText 在 APK 壳里拿不到，
+         *  必须走原生 ClipboardManager；Android 10+ 要求应用在前台，用户点菜单时满足）。
+         *  返回纯文本；剪贴板为空/无权限返回空串（JS 侧会继续降级）。 */
+        @JavascriptInterface
+        public String readClipboard() {
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                android.content.ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                CharSequence cs = clip.getItemAt(0).coerceToText(this);
+                return cs == null ? "" : cs.toString();
+            } catch (Throwable t) {
+                Log.e(TAG, "readClipboard", t);
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public void pickWorkspace() {
             runOnUiThread(MainActivity.this::chooseTree);

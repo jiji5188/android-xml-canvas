@@ -292,6 +292,13 @@ public class BuildApkHelper {
             linkArgs.add("--auto-add-overlay");
             linkArgs.add("--java"); linkArgs.add(genDir.getAbsolutePath());
             linkArgs.add("--custom-package"); linkArgs.add(pkg);
+            // M506f：res/raw 等媒体资源必须 STORE（不压缩）。SoundPool/MediaPlayer/VideoView 走
+            //  openRawResourceFd 需要真实文件描述符，被 DEFLATE 压缩后报「probably compressed」FileNotFoundException。
+            //  -0 <suffix> = 该后缀文件不压缩（AGP 的 noCompress 等价物）。覆盖 res/raw 常见音视频 + txt。
+            for (String suf : new String[]{"txt","mp3","ogg","wav","m4a","aac","flac","opus",
+                    "mp4","3gp","3gpp","m4v","webm","mkv","amr","awb","mid","midi","wma","wmv"}) {
+                linkArgs.add("-0"); linkArgs.add(suf);
+            }
             // M496：把 versionCode/versionName 写进 APK 清单（AGP 等价物，否则 Android「应用信息」不显示版本号）。
             // 与 BuildConfig 同源（p.versionCode / p.versionName），缺省 1 / "1.0"
             int linkVc = p.optInt("versionCode", 1);

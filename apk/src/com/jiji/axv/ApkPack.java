@@ -38,7 +38,17 @@ public final class ApkPack {
 
     /** 必须不压缩且 4 字节对齐的条目（Android 运行时直接 mmap 这些文件） */
     private static boolean mustStore(String name) {
-        return "resources.arsc".equals(name);
+        if ("resources.arsc".equals(name)) return true;
+        // M506f：res/raw 下的原始资源（音频/视频/文本）必须 STORE。SoundPool/MediaPlayer/VideoView
+        // 走 openRawResourceFd 需要真实文件描述符，被 DEFLATE 后报「probably compressed」→ NotFoundException。
+        if (name.startsWith("res/raw")) return true;
+        String lower = name.toLowerCase(java.util.Locale.US);
+        for (String x : new String[]{".mp3",".ogg",".wav",".m4a",".aac",".flac",".opus",
+                ".mp4",".3gp",".3gpp",".m4v",".webm",".mkv",".amr",".awb",".mid",".midi",
+                ".wma",".wmv",".txt"}) {
+            if (lower.endsWith(x)) return true;
+        }
+        return false;
     }
 
     public static void addDexAndAlign(File inApk, byte[] dex, File outApk) throws IOException {
@@ -88,7 +98,9 @@ public final class ApkPack {
                 while ((r = zis.read(buf)) > 0) bo.write(buf, 0, r);
                 names.add(name);
                 datas.add(bo.toByteArray());
-                stores.add(Boolean.valueOf(mustStore(name)));
+                // M506f：保留 aapt2 原本的压缩方式（-0 指定的 STORE 条目不要重压），
+                // 并对 res/raw/媒体类强制 STORE（否则 SoundPool.openRawResourceFd 报 compressed）。
+                stores.add(Boolean.valueOf(e.getMethod() == ZipEntry.STORED || mustStore(name)));
             }
         } finally {
             zis.close();

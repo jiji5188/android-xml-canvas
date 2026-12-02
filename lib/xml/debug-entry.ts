@@ -118,6 +118,69 @@ export function genRJavaText(table: ResourceTable, pkg: string, sources?: { code
 }
 
 /**
+ * M508：一键调试脚手架。生成一个「虚拟」入口类 AxvDebugEntry.java（package 同目标类），
+ *  其 main 里：按需 new 目标对象 → 调目标方法 → System.out 打开始/结束/返回值。
+ *  该源文件只在「调试运行」的内存编译集里（path 前缀 __axv_debug__/），**不落盘、不进打包源码集、不进 git**，
+ *  不污染项目。若用户日后真存了个同名文件，use-build-apk 打包时会按 path/basename 跳过（见其 skip）。
+ */
+export interface DebugScaffoldOpts {
+  /** 目标类所在包 */
+  pkg: string;
+  /** 目标类简单名 */
+  cls: string;
+  /** 目标方法名 */
+  method: string;
+  /** 实参源码表达式数组（如 ["1", "\"abc\"", "foo"]）；空 = 无参 */
+  args?: string[];
+  /** 是否先 new 目标对象（非静态方法/需要实例时 true） */
+  instance?: boolean;
+  /** 是否把返回值接进变量并打印（void 方法要关掉，否则编译不过） */
+  captureReturn?: boolean;
+  /** 额外打印行（每行一段 Java 语句，注入 main 内调用之后） */
+  extraPrints?: string[];
+}
+
+export function genDebugScaffoldText(o: DebugScaffoldOpts): { path: string; code: string } {
+  const pkg = o.pkg || "";
+  const cls = o.cls || "X";
+  const method = o.method || "run";
+  const args = (o.args || []).filter((s) => s && s.trim().length);
+  const argStr = args.length ? args.join(", ") : "";
+  const recv = o.instance ? "obj" : cls;
+  const call = o.instance
+    ? `obj.${method}(${argStr})`
+    : `${cls}.${method}(${argStr})`;
+  const lines: string[] = [];
+  lines.push(pkg ? `package ${pkg};` : "");
+  lines.push("");
+  lines.push("/** AXV 一键调试脚手架（内存虚拟源，不进打包） */");
+  lines.push("public final class AxvDebugEntry {");
+  lines.push("    public static void main(String[] a) {");
+  if (o.instance) lines.push(`        ${cls} obj = new ${cls}();`);
+  lines.push(`        System.out.println("[scaffold] 开始调用 ${cls}.${method}(${argStr})");`);
+  if (o.captureReturn) {
+    lines.push(`        Object r = ${call};`);
+    lines.push(`        System.out.println("[scaffold] 返回值 r = " + r);`);
+  } else {
+    lines.push(`        ${recv}.${method}(${argStr});`);
+  }
+  lines.push(`        System.out.println("[scaffold] 调用 ${cls}.${method} 结束");`);
+  for (const p of o.extraPrints || []) {
+    if (p.trim()) lines.push(`        ${p.trim()}`);
+  }
+  lines.push("    }");
+  lines.push("}");
+  lines.push("");
+  const path = "__axv_debug__/AxvDebugEntry.java";
+  return { path, code: lines.join("\n") };
+}
+
+/** 脚手架入口全限定名（给调试运行 entryClass 用） */
+export function debugScaffoldEntryFqn(pkg: string): string {
+  return (pkg ? pkg + "." : "") + "AxvDebugEntry";
+}
+
+/**
  * 合成 BuildConfig.java（设备端 ECJ 编译时注入，与 R.java 同待遇）。
  * 从 gradle 的 versionCode/versionName 读值，读不到就默认 1 / "1.0"。
  * M480：字段对齐 AIDE/gradle 全量 5 项（DEBUG/APPLICATION_ID/BUILD_TYPE/VERSION_CODE/VERSION_NAME），

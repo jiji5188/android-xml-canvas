@@ -13,7 +13,7 @@ import { packageOf } from "@/lib/xml/new-project";
 import { projectSaveRoot, readAppGradle } from "@/lib/xml/project-save";
 import { parseGradlePackage } from "@/lib/xml/project-info";
 import { nativeBridge } from "@/lib/xml/native-save";
-import { entryCandidates, genRJavaText, genBuildConfigText } from "@/lib/xml/debug-entry";
+import { entryCandidates, genRJavaText, genBuildConfigText, genDebugScaffoldText, debugScaffoldEntryFqn } from "@/lib/xml/debug-entry";
 import type { ResourceTable } from "@/lib/xml/types";
 import { t as tt } from "@/lib/i18n-src";
 
@@ -34,11 +34,28 @@ export interface UseDebugRunDeps {
   ) => void;
 }
 
+/** M508：一键脚手架目标（生成内存 AxvDebugEntry.java，作为调试入口；不落盘/不进打包） */
+export interface DebugScaffoldTarget {
+  cls: string;
+  method: string;
+  args?: string[];
+  instance?: boolean;
+  captureReturn?: boolean;
+  extraPrints?: string[];
+}
+
 export interface UseDebugRunReturn {
   debugBusy: boolean;
   debugResult: DebugRunResult | null;
-  /** 执行一次调试运行（入口可指定；留空自动探测 main/debug） */
-  doDebugRun: (o?: { entryClass?: string; entryMethod?: string; args?: string[] }) => Promise<DebugRunResult | undefined>;
+  /** 执行一次调试运行（入口可指定；留空自动探测 main/debug；scaffold 时注入虚拟入口类） */
+  doDebugRun: (
+    o?: {
+      entryClass?: string;
+      entryMethod?: string;
+      args?: string[];
+      scaffold?: DebugScaffoldTarget;
+    },
+  ) => Promise<DebugRunResult | undefined>;
   /** 当前环境能不能调试运行（网页版 false） */
   canDebug: boolean;
 }
@@ -50,7 +67,7 @@ export function useDebugRun(deps: UseDebugRunDeps): UseDebugRunReturn {
   const canDebug = androidJavaToolchain.canRun?.() ?? false;
 
   const doDebugRun = useCallback(
-    async (o?: { entryClass?: string; entryMethod?: string; args?: string[] }) => {
+    async (o?: { entryClass?: string; entryMethod?: string; args?: string[]; scaffold?: DebugScaffoldTarget }) => {
       if (debugBusy) return;
       setDebugResult(null);
       if (!androidJavaToolchain.canRun?.()) {
@@ -116,9 +133,26 @@ export function useDebugRun(deps: UseDebugRunDeps): UseDebugRunReturn {
         const versionCode = vcMatch ? Number(vcMatch[1]) : 1;
         const versionName = vnMatch ? vnMatch[1] : "1.0";
         const buildConfigSrc = { path: "BuildConfig.java", code: genBuildConfigText(pkg, versionCode, versionName) };
-        const finalSources = codeRefsR
+        // M508：脚手架虚拟源（内存，不落盘）——仅当 o.scaffold 时追加，作为调试入口
+        let scaffoldSrc: { path: string; code: string } | null = null;
+        if (o?.scaffold && o.scaffold.cls) {
+          scaffoldSrc = genDebugScaffoldText({
+            pkg,
+            cls: o.scaffold.cls,
+            method: o.scaffold.method,
+            args: o.scaffold.args,
+            instance: o.scaffold.instance,
+            captureReturn: o.scaffold.captureReturn,
+            extraPrints: o.scaffold.extraPrints,
+          });
+        }
+        const baseFinal = codeRefsR
           ? [...javaSources, { path: "R.java", code: genRJavaText(resources, pkg, javaSources) }, buildConfigSrc]
           : [...javaSources, buildConfigSrc];
+        const finalSources = scaffoldSrc ? [...baseFinal, scaffoldSrc] : baseFinal;
+        // 脚手架时，入口固定跑生成的 AxvDebugEntry.main（覆盖自动探测）
+        const effEntryClass = o?.scaffold?.cls ? debugScaffoldEntryFqn(pkg) : o?.entryClass;
+        const effEntryMethod = o?.scaffold?.cls ? "main" : o?.entryMethod;
         // 6) 设备端编译成 dex
         setExportNote(tt("正在设备端编译（ECJ+D8）…"));
         const comp = await androidJavaToolchain.compileDex({
@@ -142,8 +176,8 @@ export function useDebugRun(deps: UseDebugRunDeps): UseDebugRunReturn {
         setExportNote(tt("正在执行（动态加载 dex）…"));
         const r = await androidJavaToolchain.runDex({
           dex: comp.dex,
-          entryClass: o?.entryClass,
-          entryMethod: o?.entryMethod,
+          entryClass: effEntryClass,
+          entryMethod: effEntryMethod,
           args: o?.args,
           candidates: cands,
         });

@@ -93,6 +93,7 @@ import { withCurrentSource, withCurrentXml } from "@/lib/xml/editor-buffer";
 import { useEditorState } from "./editor-state";
 import { useBuildApk } from "./use-build-apk";
 import { useDebugRun } from "./use-debug-run";
+import type { DebugScaffoldTarget } from "./use-debug-run";
 import { DebugRunPanel } from "./DebugRunPanel";
 import { type BuildApkResult } from "@/lib/xml/native-apk";
 import { androidJavaToolchain } from "@/lib/plugin/toolchains/android-java";
@@ -1469,12 +1470,21 @@ const allDrawableNames = useMemo(() => {
   const [debugPanelOpen, setDebugPanelOpen] = useState(false);
   const [debugEntry, setDebugEntry] = useState<{ cls: string; method: string } | null>(null);
   const triggerDebugRun = useCallback(
-    async (opt?: { entryClass?: string; entryMethod?: string }) => {
+    async (opt?: {
+      entryClass?: string;
+      entryMethod?: string;
+      scaffold?: DebugScaffoldTarget;
+    }) => {
       setDebugPanelOpen(true);
-      if (opt) setDebugEntry({ cls: opt.entryClass || "", method: opt.entryMethod || "" });
+      if (opt?.scaffold) {
+        setDebugEntry({ cls: opt.scaffold.cls, method: "main" });
+      } else if (opt) {
+        setDebugEntry({ cls: opt.entryClass || "", method: opt.entryMethod || "" });
+      }
       await doDebugRun({
         entryClass: opt?.entryClass,
         entryMethod: opt?.entryMethod,
+        scaffold: opt?.scaffold,
       });
     },
     [doDebugRun],
@@ -1949,6 +1959,10 @@ const allDrawableNames = useMemo(() => {
                 });
               }}
               onClose={() => setDebugPanelOpen(false)}
+              onScaffoldRun={(s) => {
+                void triggerDebugRun({ scaffold: s });
+              }}
+              scaffoldPrefillCls={(openRel || "").replace(/\\/g, "/").split("/").pop()?.replace(/\.(java|kt)$/, "") || ""}
             />
           ) : null
         }

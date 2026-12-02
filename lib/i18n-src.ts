@@ -3307,6 +3307,17 @@ export const SRC_EN: SrcDict = {
   "返回项目列表": "Back to projects",
   "目录读取超时，点「刷新」重试或直接「进入编辑器」": "Directory read timed out. Tap “Refresh” to retry or go straight to the editor",
 
+  // ---- M508 一键调试脚手架 ----
+  "一键脚手架": "One-click scaffold",
+  "脚手架目标（内存生成，不写进你的项目文件）": "Scaffold target (generated in memory, never written to your project files)",
+  "类名": "Class name",
+  "方法名": "Method name",
+  "实参，逗号分隔，如 1, \"abc\"": "Args, comma-separated, e.g. 1, \"abc\"",
+  "先 new 对象（非静态方法）": "New an instance first (for instance methods)",
+  "捕获返回值（void 方法别勾）": "Capture return value (leave off for void)",
+  "额外打印行（可选），每行一条 System.out.println(…)": "Extra print lines (optional), one System.out.println(…) per line",
+  "生成并运行": "Generate & run",
+
 };
 
 /** 繁體 —— 只登记与英文不同的；没登记的先走英文兜底（见 t()） */

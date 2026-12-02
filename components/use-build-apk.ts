@@ -348,7 +348,15 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
           }
         });
         const javaSrcMapped = javaSrc.map((j) => ({ path: j.rel, code: j.text }));
-        const javaSources = withCurrentSource(javaSrcMapped, relNow, xml);
+        let javaSources = withCurrentSource(javaSrcMapped, relNow, xml);
+        // M508：打包排除调试脚手架——若用户真把 AxvDebugEntry.java（或 __axv_debug__/ 下）存进了项目，
+        //  打包时跳过（它是内存虚拟调试入口，不该进 APK；调试运行仍用生成的那份，不受影响）
+        javaSources = javaSources.filter((j) => {
+          const p = (j.path || "").replace(/\\/g, "/");
+          if (p.startsWith("__axv_debug__/")) return false;
+          if (p.split("/").pop() === "AxvDebugEntry.java") return false;
+          return true;
+        });
         // M271：R.java 的包名以「源码实际引用 R 的地方」为准（最准），
         // 其次才是 package 声明多数决。改包名改一半时，R 引用方暴露真实期望包。
         const rPkg = rPackageFromSources(javaSources);

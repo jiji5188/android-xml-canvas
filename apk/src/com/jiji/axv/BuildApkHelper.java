@@ -518,24 +518,17 @@ public class BuildApkHelper {
                 log.append("注入壳 dex + ").append(extraDex.size()).append(" 个项目 dex，打包后 ")
                         .append(packed.length()).append(" 字节\n");
             }
-            // M495：最终核对——清单在「安装/启动期」要用的组件类必须在最终 dex 里，缺了不出包（防「装得上、一开就崩」）
+            // M507：打包前 dex 完整性预检——清单组件类（按 dex class_defs 真定义判定）+ 布局引用的
+            //  自定义控件，缺了直接点名；硬缺失中止打包，把「装完一开就崩」提前到打包时暴露。
             {
                 java.util.List<byte[]> dexAll = new java.util.ArrayList<>(extraDex);
                 if (!releaseMode) {
                     byte[] sd = readAssetGz("shell/shell.bin.gz");
                     if (sd != null) dexAll.add(sd);
                 }
-                String[] verify = findMissingComponentClasses(manContent, pkg, dexAll);
-                if (verify[0] != null) {
-                    log.append("清单声明的类没进包：").append(verify[0]).append("\n");
-                    log.append("已中止打包——这种包装完启动必崩。常见原因：同名共享库去重误跳 androidx / 编译没跑（布局壳）/ 源码没收集全\n");
+                boolean realCode = compileMode != null && compileMode.startsWith("java:");
+                if (!precheckDexCompleteness(manContent, pkg, dexAll, resDir, realCode, log)) {
                     return jsonFail("pack-verify", log);
-                }
-                if (verify[1] != null) {
-                    log.append("注意：清单声明的以下 activity/service 类不在包里：").append(verify[1])
-                         .append("（布局壳模式不影响启动；要跑对应页面需编译源码后重打）\n");
-                } else {
-                    log.append("清单组件类核对通过\n");
                 }
             }
             appendResMissLog(log);
@@ -2762,22 +2755,19 @@ public class BuildApkHelper {
         while (m.find()) out.add(m.group(1));
     }
 
+    /** M507：清单声明的类 vs 已定义类集合核对（类名以 dex class_defs 真定义判断，不靠字节搜字符串）。 */
     private static String missingInDex(java.util.List<String> rawNames, String pkg, java.util.List<byte[]> dexes) {
-        if (rawNames.isEmpty()) return null;
+        return missingInSet(rawNames, pkg, definedClassesOf(dexes));
+    }
+
+    private static String missingInSet(java.util.List<String> rawNames, String pkg, java.util.Set<String> defined) {
+        if (rawNames.isEmpty() || defined == null || defined.isEmpty()) return null;
         StringBuilder missing = new StringBuilder();
         for (String raw : rawNames) {
             String nm = raw.startsWith(".") ? pkg + raw : raw;
             if (nm.startsWith("android.") || nm.startsWith("java.") || nm.startsWith("kotlin.")) continue; // 框架类，dex 里没有也正常
-            byte[] desc = ("L" + nm.replace('.', '/') + ";").getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            boolean found = false;
-            for (byte[] d : dexes) {
-                if (d == null || d.length < desc.length) continue;
-                if (indexOf(d, desc, 0) >= 0) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
+            String desc = "L" + nm.replace('.', '/') + ";";
+            if (!defined.contains(desc)) {
                 if (missing.length() > 0) missing.append("、");
                 missing.append(nm);
             }
@@ -2794,6 +2784,196 @@ public class BuildApkHelper {
         }
         return -1;
     }
+
+    // ===================== M507：打包前 dex 完整性预检 =====================
+
+    /** M507：解析 dex 的 class_defs 表，返回「已定义类」描述符集合（形如 "Lcom/foo/Bar;"）。
+     *  比「字节搜字符串」更准——只认真正定义的类，不会把「仅被代码引用但未定义」的类误判为存在。
+     *  解析失败（非 dex/过短/越界）返回空集，调用方据此跳过核对（不误报）。 */
+    static java.util.Set<String> definedClassesOf(java.util.List<byte[]> dexes) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (dexes == null) return out;
+        for (byte[] d : dexes) collectDefinedClasses(d, out);
+        return out;
+    }
+
+    private static void collectDefinedClasses(byte[] dex, java.util.Set<String> out) {
+        if (dex == null || dex.length < 0x70) return;
+        if (!(dex[0] == 'd' && dex[1] == 'e' && dex[2] == 'x' && dex[3] == '\n')) return;
+        long stringIdsSize = u32(dex, 0x38), stringIdsOff = u32(dex, 0x3C);
+        long typeIdsSize = u32(dex, 0x40), typeIdsOff = u32(dex, 0x44);
+        long classDefsSize = u32(dex, 0x60), classDefsOff = u32(dex, 0x64);
+        if (!fits(dex, stringIdsOff, stringIdsSize, 4)) return;
+        if (!fits(dex, typeIdsOff, typeIdsSize, 4)) return;
+        if (!fits(dex, classDefsOff, classDefsSize, 32)) return;
+        for (int i = 0; i < classDefsSize; i++) {
+            long cd = classDefsOff + (long) i * 32;
+            long classIdx = u32(dex, (int) cd);
+            if (classIdx < 0 || classIdx >= typeIdsSize) continue;
+            long typeStr = u32(dex, (int) (typeIdsOff + classIdx * 4));
+            if (typeStr < 0 || typeStr >= stringIdsSize) continue;
+            long strOff = u32(dex, (int) (stringIdsOff + typeStr * 4));
+            String s = mutf8At(dex, (int) strOff);
+            if (s != null && s.length() > 1 && s.charAt(0) == 'L' && s.charAt(s.length() - 1) == ';') out.add(s);
+        }
+    }
+
+    private static boolean fits(byte[] d, long off, long count, int unit) {
+        if (off < 0 || count < 0 || off > d.length) return false;
+        long end = off + count * unit;
+        return end >= off && end <= d.length;
+    }
+
+    private static long u32(byte[] d, int off) {
+        if (off < 0 || off + 4 > d.length) return -1;
+        return (d[off] & 0xffL) | ((d[off + 1] & 0xffL) << 8) | ((d[off + 2] & 0xffL) << 16) | ((d[off + 3] & 0xffL) << 24);
+    }
+
+    /** 读 dex string_ids 指向的 MUTF-8 串（跳过 uleb128 长度前缀，读到 0 结束）。ASCII 类名足够。 */
+    private static String mutf8At(byte[] d, int off) {
+        if (off <= 0 || off >= d.length) return null;
+        int p = off;
+        while (p < d.length && (d[p] & 0x80) != 0) p++;
+        p++;
+        if (p >= d.length) return null;
+        int start = p;
+        while (p < d.length && d[p] != 0) p++;
+        try {
+            return new String(d, start, p - start, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** M507：打包前完整性预检核心。真编码模式下 activity/service 也是硬约束（源码就该定义它们）；
+     *  布局壳模式（无 java 编译）则降为警告（壳本来就跑不了自定义页面）。
+     *  另扫布局 XML 引用到的自定义 View 类。返回 false = 硬缺失，应中止打包。 */
+    private static boolean precheckDexCompleteness(String manifest, String pkg, java.util.List<byte[]> dexes,
+                                                   File resDir, boolean realCode, StringBuilder log) {
+        java.util.Set<String> defined = definedClassesOf(dexes);
+        if (defined.isEmpty()) {
+            log.append("预检：dex 没解析出 class_defs，跳过完整性核对\n");
+            return true;
+        }
+        java.util.List<String> hard = new java.util.ArrayList<>();
+        java.util.List<String> soft = new java.util.ArrayList<>();
+        collectManifestNames(manifest, "provider", hard);
+        collectManifestNames(manifest, "receiver", hard);
+        collectManifestNames(manifest, "application", hard);
+        java.util.List<String> acts = new java.util.ArrayList<>();
+        collectManifestNames(manifest, "activity", acts);
+        collectManifestNames(manifest, "service", acts);
+        if (realCode) hard.addAll(acts); else soft.addAll(acts);
+
+        String hardMissing = missingInSet(hard, pkg, defined);
+        String softMissing = missingInSet(soft, pkg, defined);
+        java.util.LinkedHashMap<String, String> viewMiss = collectMissingLayoutViews(resDir, defined);
+
+        if (hardMissing != null) {
+            log.append("预检未通过：清单声明的组件类没进 dex：").append(hardMissing).append("\n");
+            log.append("已中止打包——这种包装完启动必崩。常见原因：同名共享库去重误跳 androidx / 源码没收集全 / 该库没带进 libs\n");
+            return false;
+        }
+        boolean anySoft = false;
+        if (softMissing != null) {
+            anySoft = true;
+            log.append("预检注意：清单声明的 activity/service 未进 dex：").append(softMissing)
+               .append("（布局壳模式正常；跑对应页面需编译源码后重打）\n");
+        }
+        if (!viewMiss.isEmpty()) {
+            anySoft = true;
+            StringBuilder sb = new StringBuilder();
+            int k = 0;
+            for (java.util.Map.Entry<String, String> e : viewMiss.entrySet()) {
+                if (k++ >= 8) { sb.append(" …共 ").append(viewMiss.size()).append(" 个"); break; }
+                if (k > 1) sb.append("、");
+                sb.append(e.getKey()).append("（").append(e.getValue()).append("）");
+            }
+            log.append("预检注意：布局里用到的自定义控件类未进 dex：").append(sb)
+               .append("（打开用到它们的页面会 InflateException；编译源码或把库带进 libs 后重打）\n");
+        }
+        if (!anySoft) {
+            log.append("预检通过：清单 ").append(hard.size() + soft.size())
+               .append(" 个组件类 + 布局自定义控件均在 dex 内\n");
+        }
+        return true;
+    }
+
+    /** M507：扫 res/layout* 目录下的 xml，收集引用的自定义 View 类（全限定标签 / view 标签的 class 属性 / fragment 标签的 class 或 android:name），
+     *  返回 缺失类 -> 出处文件名 的有序表。 */
+    private static java.util.LinkedHashMap<String, String> collectMissingLayoutViews(File resDir, java.util.Set<String> defined) {
+        java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
+        if (resDir == null || !resDir.isDirectory()) return out;
+        java.util.List<File> layouts = new java.util.ArrayList<>();
+        File[] subs = resDir.listFiles();
+        if (subs == null) return out;
+        for (File sub : subs) {
+            if (sub.isDirectory() && sub.getName().startsWith("layout")) collectXmlRec(sub, layouts, 0);
+        }
+        int scanned = 0;
+        for (File f : layouts) {
+            if (scanned++ > 3000) break;
+            String text;
+            try { text = readUtf8(f); } catch (Throwable t) { continue; }
+            if (text == null || text.isEmpty()) continue;
+            for (String c : extractViewClasses(text)) {
+                if (c.indexOf('.') < 0) continue;
+                if (c.startsWith("android.") || c.startsWith("java.") || c.startsWith("kotlin.") || c.startsWith("com.android.")) continue;
+                String desc = "L" + c.replace('.', '/') + ";";
+                if (!defined.contains(desc) && !out.containsKey(c)) out.put(c, f.getName());
+            }
+        }
+        return out;
+    }
+
+    private static void collectXmlRec(File dir, java.util.List<File> out, int depth) {
+        if (depth > 4) return;
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (f.isDirectory()) collectXmlRec(f, out, depth + 1);
+            else if (f.getName().endsWith(".xml")) out.add(f);
+        }
+    }
+
+    /** 从一段 XML 文本里抽取「可能是类名」的标签/属性值（全限定标签、<view class>、<fragment class/android:name>）。 */
+    private static java.util.Set<String> extractViewClasses(String xml) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        int i = 0, n = xml.length();
+        while (true) {
+            int lt = xml.indexOf('<', i);
+            if (lt < 0) break;
+            int p = lt + 1;
+            if (p < n && (xml.charAt(p) == '/' || xml.charAt(p) == '!' || xml.charAt(p) == '?')) { i = p; continue; }
+            int s = p;
+            while (p < n && (Character.isLetterOrDigit(xml.charAt(p)) || xml.charAt(p) == '_' || xml.charAt(p) == '.' || xml.charAt(p) == ':')) p++;
+            if (p <= s) { i = lt + 1; continue; }
+            String tag = xml.substring(s, p);
+            int gt = xml.indexOf('>', p);
+            String attrs = gt > 0 ? xml.substring(p, gt) : "";
+            if (tag.indexOf(':') < 0) {
+                if (tag.indexOf('.') >= 0) {
+                    out.add(tag);
+                } else if (tag.equals("view") || tag.equals("fragment")) {
+                    String cls = attrValue(attrs, "class");
+                    if (cls == null) cls = attrValue(attrs, "android:name");
+                    if (cls != null && cls.indexOf('.') >= 0) out.add(cls);
+                }
+            }
+            i = (gt > 0 ? gt + 1 : n);
+        }
+        return out;
+    }
+
+    private static String attrValue(String attrs, String name) {
+        int i = attrs.indexOf(name + "=\"");
+        if (i < 0) return null;
+        int v = i + name.length() + 2;
+        int e = attrs.indexOf('"', v);
+        if (e < 0) return null;
+        return attrs.substring(v, e).trim();
+    }
+    // ===================== /M507 =====================
 
     /** M498：把清单里的 ${applicationId} 替成真实包名（AGP manifestPlaceholders 等价物）。
      *  其它 ${...}（用户自定义 manifestPlaceholders）无法推断真值，只警告提醒。 */

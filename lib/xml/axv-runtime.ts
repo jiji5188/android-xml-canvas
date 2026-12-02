@@ -49,6 +49,7 @@ import java.util.Locale;
  * AXV 运行日志（M286，由 AXV 打包器自动注入）
  * 用法：AxvRuntimeLog.log("自定义日志");
  * 界面：无——M490 起不再注入任何页面元素；日志走 logcat(tag AXV) + 广播到 AXV 工具「运行日志」抽屉。
+ * M521：install 时接管 System.out / System.err，按行转发到运行日志（解决 App 里 println 看不到的问题）。
  */
 public final class ${AXV_LOG_CLASS} {
     private static final String TAG = "AXV";
@@ -120,6 +121,15 @@ public final class ${AXV_LOG_CLASS} {
         }
         final Context appCtx = ctx.getApplicationContext();
         sAppCtx = appCtx;
+        // M521：接管标准输出/错误流 —— App 里 System.out.println(...) 也进「运行日志」抽屉
+        //   （Android 上 stdout 默认丢到 /dev/null，不接管的话 println 完全看不见）
+        try {
+            java.io.PrintStream oldOut = System.out;
+            java.io.PrintStream oldErr = System.err;
+            System.setOut(new java.io.PrintStream(new LineTap(oldOut, "I"), true));
+            System.setErr(new java.io.PrintStream(new LineTap(oldErr, "W"), true));
+        } catch (Throwable ignore) {
+        }
         prevHandler = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override
@@ -211,6 +221,71 @@ public final class ${AXV_LOG_CLASS} {
             }
         }
         return sb.toString();
+    }
+
+    /** M521：OutputStream 包装器 —— 透传写原始流，同时按行转发到运行日志 */
+    private static final class LineTap extends java.io.OutputStream {
+        private final java.io.OutputStream orig;
+        private final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        private final String level;
+
+        LineTap(java.io.OutputStream orig, String level) {
+            this.orig = orig;
+            this.level = level;
+        }
+
+        @Override
+        public synchronized void write(int b) {
+            try {
+                if (orig != null) {
+                    orig.write(b);
+                }
+            } catch (Throwable ignore) {
+            }
+            feed(new byte[] { (byte) b }, 0, 1);
+        }
+
+        @Override
+        public synchronized void write(byte[] b, int off, int len) {
+            try {
+                if (orig != null) {
+                    orig.write(b, off, len);
+                }
+            } catch (Throwable ignore) {
+            }
+            feed(b, off, len);
+        }
+
+        private void feed(byte[] b, int off, int len) {
+            for (int i = off; i < off + len; i++) {
+                byte c = b[i];
+                if (c == '\\n') {
+                    String s;
+                    try {
+                        s = buf.toString("UTF-8");
+                    } catch (Throwable t) {
+                        s = buf.toString();
+                    }
+                    buf.reset();
+                    if (s.length() > 0 && s.charAt(s.length() - 1) == '\\r') {
+                        s = s.substring(0, s.length() - 1);
+                    }
+                    log(level + "/stdout: " + s);
+                } else {
+                    buf.write(c);
+                }
+            }
+        }
+
+        @Override
+        public synchronized void flush() {
+            try {
+                if (orig != null) {
+                    orig.flush();
+                }
+            } catch (Throwable ignore) {
+            }
+        }
     }
 
     private static String name(Activity a) {

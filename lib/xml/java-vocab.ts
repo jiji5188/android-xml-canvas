@@ -473,6 +473,15 @@ export const JAVA_TYPE_METHODS: Record<string, string[]> = {
     "isFinishing", "isDestroyed", "getSupportFragmentManager", "getFragmentManager", "onActivityResult", "requestPermissions", "recreate",
   ],
   Log: ["d", "i", "w", "e", "v", "printStackTrace", "isLoggable"],
+  // M520：System 常用静态成员（currentTimeMillis 等，配合 System. 点号候选）
+  System: ["currentTimeMillis", "nanoTime", "getProperty", "setProperty", "getenv", "arraycopy", "exit", "gc", "runFinalization", "lineSeparator"],
+  // M520：System.out / System.err 的类型（.pri → println/printf）
+  PrintStream: [
+    "println", "print", "flush", "close", "write", "append", "format", "printf",
+    "checkError", "newPrintWriter", "setAutoFlush",
+  ],
+  InputStream: ["read", "available", "close", "skip", "mark", "reset", "readAllBytes", "transferTo", "available"],
+  OutputStream: ["write", "flush", "close", "append"],
   Uri: ["parse", "toString", "getScheme", "getHost", "getPath", "getPathSegments", "getQueryParameter", "getQueryParameterNames", "getFragment", "buildUpon", "appendPath", "appendQueryParameter", "build", "encodeUri", "decodeUri"],
   Bitmap: ["getWidth", "getHeight", "getPixel", "setPixel", "copy", "copyPixelBitmap", "recycle", "isRecycled", "compress", "getByteCount", "getAllocationByteCount", "getDensity", "copyDensity"],
   String: ["length", "charAt", "substring", "toLowerCase", "toUpperCase", "trim", "isEmpty", "isBlank", "replace", "replaceAll", "split", "join", "format", "valueOf", "parseInt", "compareTo", "contains", "startsWith", "endsWith", "equals", "equalsIgnoreCase", "hashCode", "toString", "getBytes", "concat"],
@@ -540,6 +549,34 @@ export function constantsForType(type: string): string[] {
     for (const c of JAVA_TYPE_CONSTANTS.View ?? []) out.add(c);
   }
   return [...out];
+}
+
+/** M520：类型 → 公开字段（名 → 类型）。`System.ou` 要能列到 out（PrintStream 字段）；
+ *  同时是链式 receiver 的类型来源：`System.out.pri` → 查 out 的类型 = PrintStream → 列其方法。 */
+export const JAVA_TYPE_FIELDS: Record<string, Record<string, string>> = {
+  System: { out: "PrintStream", err: "PrintStream", in: "InputStream" },
+  Runtime: { maxMemory: "long", freeMemory: "long", availableProcessors: "int" },
+};
+
+/** M520：某类型的公开字段（名列表） */
+export function fieldsForType(type: string): string[] {
+  return Object.keys(JAVA_TYPE_FIELDS[type] ?? {});
+}
+
+/** M520：字段声明类型（说明行 / 链式 receiver 解析用） */
+export function fieldTypeOf(type: string, field: string): string | undefined {
+  return JAVA_TYPE_FIELDS[type]?.[field];
+}
+
+/** M520：链式 receiver 解析 —— `System.out` → 外层类型 System 的字段 out 声明类型 PrintStream。
+ *  只处理恰好两段（Type.member）且都全是大写开头的链；更深/带括号的链不做（避免误判）。 */
+export function chainFieldReceiverType(receiver: string): string | null {
+  if (receiver === "this" || receiver === "super") return null;
+  const seg = receiver.split(".");
+  if (seg.length !== 2) return null;
+  const [outer, member] = seg;
+  if (!/^[A-Za-z_$][\w$]*$/.test(outer) || !/^[A-Za-z_$][\w$]*$/.test(member)) return null;
+  return JAVA_TYPE_FIELDS[outer]?.[member] ?? null;
 }
 
 /** M452：receiver 类型的方法返回类型表（name → ret），用于给静态表里的裸方法名补返回类型 */
@@ -793,43 +830,49 @@ export function computeJavaSuggest(
   let rMode: "table" | "names" | null = null;
   let rType = "";
   if (afterDot) {
-    // 当前词紧跟在 . 后面 → 取 . 左边的标识符
+    // 当前词紧跟在 . 后面 → 取 . 左边的标识符（最后一段）
     let rs = prefixStart - 1;
     while (rs > 0 && /[A-Za-z0-9_$]/.test(doc[rs - 1])) rs--;
     receiver = doc.slice(rs, prefixStart - 1);
-    // M465：receiver 就是 R → 列类型表；receiver 是类型且前面是「R.」→ 列该类型资源名
+    // M520：整个点号链（`System.out` / `R.layout`）——往回跨点收，遇到非标识符字符即停
+    let fs2 = rs;
+    while (fs2 > 0 && (/[A-Za-z0-9_$]/.test(doc[fs2 - 1]) || doc[fs2 - 1] === ".")) fs2--;
+    const chain = doc.slice(fs2, prefixStart - 1);
+    // M465：R 表引用（R. / R.layout. / R.string.xxx）
     if (rIndex) {
-      if (receiver === "R") rMode = "table";
-      else if (rs > 0 && doc[rs - 1] === ".") {
-        let ps = rs - 1;
-        let qs = ps;
-        while (qs > 0 && /[A-Za-z0-9_$]/.test(doc[qs - 1])) qs--;
-        if (doc.slice(qs, ps) === "R" && rIndex[receiver]?.length) {
+      if (chain === "R") rMode = "table";
+      else {
+        const rm = /^R\.([A-Za-z_$][\w$]*)$/.exec(chain);
+        if (rm && rIndex[rm[1]]?.length) {
           rMode = "names";
-          rType = receiver;
+          rType = rm[1];
         }
       }
     }
-    if (receiver && receiver !== "this" && receiver !== "super" && /^[A-Za-z_]\w*$/.test(receiver)) {
-      // 在文件里找 `X receiver` 声明拿到 X（跳过 receiver 自身那行，找类型）
-      // M389：receiver 类型解析（之前只认 `Type x =`，漏了字段声明 `Type x;`）+ 词库字段表兜底
-      // M395：终止符扩到 `[=;:,)]`（漏了方法参数 `Type x,` / `Type x)`、增强 for `Type x :`）；
-      //   类型捕获允许泛型 `List<String>`
-      const declRe = new RegExp(
-        "\\b([A-Za-z_][\\w.]*(?:<[^<>]*>)?)\\s+" + receiver + "\\b\\s*[=;:,)]",
-      );
-      const dm = declRe.exec(doc);
-      if (dm) receiverType = rawSimpleType(dm[1]);
-      if (!receiverType && lex) {
-        for (const [cls, set] of lex.fields) {
-          if (set.has(receiver)) {
-            receiverType = cls;
-            break;
+    const segs = chain.split(".");
+    if (chain !== "this" && chain !== "super" && /^([A-Za-z_$][\w$]*)(\.[A-Za-z_$][\w$]*)*$/.test(chain)) {
+      if (segs.length === 1) {
+        // 单段 receiver：原逻辑（声明类型 / 词库字段 / 已知类名）
+        // M389/M395：注释保留——在文件里找 `X receiver` 声明拿类型；词库字段表兑底；已知类名走静态访问
+        const declRe = new RegExp(
+          "\\b([A-Za-z_][\\w.]*(?:<[^<>]*>)?)\\s+" + receiver + "\\b\\s*[=;:,)]",
+        );
+        const dm = declRe.exec(doc);
+        if (dm) receiverType = rawSimpleType(dm[1]);
+        if (!receiverType && lex) {
+          for (const [cls, set] of lex.fields) {
+            if (set.has(receiver)) {
+              receiverType = cls;
+              break;
+            }
           }
         }
+        // M395：receiver 本身是已知类名（大写开头 / 词库里有的类 / 有方法表）→ 静态访问 Toast./String.
+        if (!receiverType && isKnownClassRef(receiver, lex)) receiverType = receiver;
+      } else {
+        // M520：点号链（恰好两段 Type.member，如 System.out → PrintStream）
+        receiverType = chainFieldReceiverType(chain);
       }
-      // M395：receiver 本身是已知类名（大写开头 / 词库里有的类 / 有方法表）→ 静态访问 Toast./String.
-      if (!receiverType && isKnownClassRef(receiver, lex)) receiverType = receiver;
     }
   }
   const isAt = prefix.startsWith("@");
@@ -874,41 +917,66 @@ export function computeJavaSuggest(
   //   依据：候选池已按「词库 + 作用域」收窄过（类名只弹 import/项目里出现过的，变量只弹本方法+本类，方法没有类前提就不弹类里方法），
   //   且弹窗本身有最大高度（超了内部滚动，不会满屏）——所以 1 字母弹 10~20 条完全可接受，少打一个字更顺。
   //   memberMode（receiver 点号后）仍允许空前缀直接列成员。
-  const memberMode = !isAt && !!receiverType && body.length < 2;
+  // M520：带 receiver 的（Type. / a.b. 点号后）即使前缀 ≥2 也按成员语义走（只列该类型成员）
+  const memberMode = !isAt && !!receiverType && (body.length < 2 || afterDot);
   if (body.length < 1 && !isAt && !memberMode && !rMode) return null;
 
   // M391：成员列表模式 —— `fn.` 刚打完点号（body 为空）或打了 1 个字母，
   //   直接按 receiver 类型列「公开方法 + 公开常量/字段」，不掺入全局/当前文件的泛用池，
   //   避免一上来弹一堆无关项目方法。1 字符时按前缀过滤，空时全列（限 24）。
   if (memberMode && receiverType) {
-    const items: { text: string; kind: SuggestKind; signature?: string; mod?: string; ret?: string }[] = [];
+    const items: { text: string; kind: SuggestKind; signature?: string; mod?: string; ret?: string; tier: number }[] = [];
     const p = body.toLowerCase();
-    const want = (t: string) => !p || t.toLowerCase().startsWith(p);
+    // M520b：点号后仍只列该类型成员（不回退全局池），但匹配分三档 ——
+    //   `tv.se` 也要能出 setText（包含匹配），`System.ou` 出 out（前缀匹配）。
+    const tierOf = (t: string): number => {
+      if (!p) return 0; // 空前缀：全收
+      const lt = t.toLowerCase();
+      if (lt === p) return 0;
+      if (lt.startsWith(p)) return 1;
+      if (lt.includes(p)) return 2;
+      return -1;
+    };
     // M452/M453：静态表只有方法名，返回类型 / 参数从词库（SDK 索引）补
     const retMap = retMapForType(lex, receiverType);
     const sigMap = sigMapForType(lex, receiverType);
-    for (const m of methodsForType(receiverType))
-      if (want(m))
-        items.push({
-          text: m,
-          kind: "method",
-          signature: sigMap.has(m) ? sigMap.get(m) : undefined,
-          mod: modForTypeMethod(receiverType, m),
-          ret: retMap.get(m),
-        });
-    for (const c of constantsForType(receiverType)) if (want(c)) items.push({ text: c, kind: "const", mod: "public static" });
+    for (const m of methodsForType(receiverType)) {
+      const t = tierOf(m);
+      if (t < 0) continue;
+      items.push({
+        text: m,
+        kind: "method",
+        signature: sigMap.has(m) ? sigMap.get(m) : undefined,
+        mod: modForTypeMethod(receiverType, m),
+        ret: retMap.get(m),
+        tier: t,
+      });
+    }
+    for (const c of constantsForType(receiverType)) {
+      const t = tierOf(c);
+      if (t >= 0) items.push({ text: c, kind: "const", mod: "public static", tier: t });
+    }
+    // M520：公开字段（System.out/err/in 这类）也进成员列表，说明行给字段类型
+    for (const f of fieldsForType(receiverType)) {
+      const t = tierOf(f);
+      if (t >= 0) items.push({ text: f, kind: "const", mod: "public static final · " + (fieldTypeOf(receiverType, f) || "?"), tier: t });
+    }
     // 项目词库里该类的方法（继承/接口）也并进来，排在 JDK 表后面
     for (const m of resolveTypeMethodsFromLex(lex, receiverType)) {
-      if (want(m.name) && !items.some((x) => x.text === m.name))
+      const t = tierOf(m.name);
+      if (t >= 0 && !items.some((x) => x.text === m.name))
         items.push({
           text: m.name,
           kind: "method",
           signature: m.signature,
           mod: m.mod ?? "public",
           ret: m.ret,
+          tier: t,
         });
     }
     if (items.length === 0) return null;
+    // M520b：按档位排序（相等 > 前缀 > 包含），档内保持表顺序（V8 sort 稳定）
+    items.sort((a, b) => a.tier - b.tier);
     const picked = items.slice(0, MAX_ITEMS);
     return {
       line: cursor.line,
@@ -964,6 +1032,9 @@ export function computeJavaSuggest(
             mod: modForTypeMethod(receiverType, m),
             ret: retMap.get(m),
           });
+        // M520：该类型的公开字段也进池（System.out 这种点号链访问）
+        for (const f of fieldsForType(receiverType))
+          pool.unshift({ text: f, kind: "const", mod: "public static final · " + (fieldTypeOf(receiverType, f) || "?") });
         pool.unshift({ text: receiverType, kind: "class", fqn: JAVA_IMPORTS[receiverType] ?? lex.classes.get(receiverType)?.fqn });
       }
       // JDK 类型 + 关键字兜底（词库没覆盖的基础类型）
@@ -991,6 +1062,9 @@ export function computeJavaSuggest(
         const recv = methodsForType(receiverType);
         // 逆序 unshift，保持原数组顺序（setText 在数组前 → 排在前）
         for (const m of [...recv].reverse()) pool.unshift({ text: m, kind: "method", mod: modForTypeMethod(receiverType, m) });
+        // M520：该类型的公开字段（无词库分支也上）
+        for (const f of fieldsForType(receiverType))
+          pool.unshift({ text: f, kind: "const", mod: "public static final · " + (fieldTypeOf(receiverType, f) || "?") });
         pool.unshift({ text: receiverType, kind: "class", fqn: JAVA_IMPORTS[receiverType] });
       }
     }

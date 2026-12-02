@@ -30,6 +30,7 @@ const WANT = [
   "coordinatorlayout-1.0.0",
   "core-1.0.0",
   "core-common-2.0.0",
+  "core-runtime-2.0.0",
   "cursoradapter-1.0.0",
   "customview-1.0.0",
   "documentfile-1.0.0",

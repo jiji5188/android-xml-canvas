@@ -1457,6 +1457,7 @@ public class BuildApkHelper {
                 if (e.getValue() > 1) sb.append("（×").append(e.getValue()).append("）");
                 sb.append("\n");
             }
+            sb.append("  提示：这些库本身可能还依赖其它库（传递依赖）——补上后若又报新的缺类，按同样方式继续把那个库放进 libs/ 即可。\n");
         }
         // M277：缺资源（drawable/string/layout 等 R.xxx 引用不到）——要补 res/ 文件
         if (!missingRes.isEmpty()) {

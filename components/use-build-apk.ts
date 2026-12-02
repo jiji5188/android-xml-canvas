@@ -25,7 +25,7 @@ import { withCurrentSource, withCurrentXml } from "@/lib/xml/editor-buffer";
 import { prepareFiles } from "@/lib/xml/native-render";
 import type { RenderFile } from "@/lib/xml/native-render";
 import { deriveLauncherFromSources, findLauncherActivity, readProjectManifest, forceManifestPkg, dominantJavaPackage, rPackageFromSources, rPackagesFromSources, buildConfigPackagesFromSources, parseManifestLauncher } from "@/lib/xml/find-launcher";
-import { axvRuntimeSources, injectAxvLogProvider } from "@/lib/xml/axv-runtime";
+import { axvRuntimeSources, axvLogShimSource, injectAxvLogProvider, rewriteLogCallsInSources } from "@/lib/xml/axv-runtime";
 import { autofixJavaSources } from "@/lib/xml/java-autofix";
 import { collectProjectLibs, collectSharedLibs, dedupAarVersions, filterSharedByDeps, applyExcludes } from "@/lib/xml/project-libs";
 import { showNativeProgress, setNativeProgress, closeNativeDialog } from "@/lib/xml/system-download";
@@ -581,8 +581,17 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
               undefined, undefined, undefined, "info");
           }
           if (!isRelease) {
+            // M518：编译期把用户代码里的 android.util.Log 改走 AxvLog 兼容层
+            //   （方案 B：不依赖 logcat，国产 ROM 掐掉 logcat 也不影响）
+            const rw = rewriteLogCallsInSources(fixed.sources, pkg);
+            if (rw.changed > 0) {
+              javaSourcesForBuild = rw.sources;
+              pushBuildLog(true, tt("日志拦截：{n} 个文件的 Log 调用已改走工具日志通道", { n: String(rw.changed) }),
+                tt("这些文件里的 Log.d/i/w/e/v 调用在编译时已指向注入的 AxvLog 兼容层，运行时会出现在工具「运行日志」抽屉（不依赖 logcat）。", {}),
+                undefined, undefined, undefined, "info");
+            }
             const rt = axvRuntimeSources(pkg);
-            javaSourcesForBuild = [...javaSourcesForBuild, ...rt];
+            javaSourcesForBuild = [...javaSourcesForBuild, ...rt, axvLogShimSource(pkg)];
             const inj = injectAxvLogProvider(manifestTextForBuild, pkg);
             manifestTextForBuild = inj.text;
             axvLogOn = true;

@@ -19,6 +19,8 @@ export const SRC_EN: SrcDict = {
   "清理失败：{msg}": "Clean failed: {msg}",
   // M490：日志上报（无页面 UI），替换原「运行日志抽屉」文案
   "已注入运行日志上报（App 页面无界面）": "Runtime log reporting injected (no UI in the app)",
+  "日志拦截：{n} 个文件的 Log 调用已改走工具日志通道": "Log interception: Log calls in {n} file(s) routed to the tool's run-log channel",
+  "这些文件里的 Log.d/i/w/e/v 调用在编译时已指向注入的 AxvLog 兼容层，运行时会出现在工具「运行日志」抽屉（不依赖 logcat）。": "Log.d/i/w/e/v calls in these files are compiled against the injected AxvLog shim, so they show up in the tool's run-log drawer at runtime (no logcat needed).",
   "生成的 App 页面不再出现「日志」把手；运行日志/崩溃通过广播发回工具，进下方「运行日志」抽屉（工具与 App 同机安装时生效，Android 13+ 支持跨应用接收）。": "The generated app UI stays clean (no log handle). Runtime logs/crashes are broadcast back to the AXV tool and land in its run-log drawer (works when tool and app are on the same device; Android 13+ allows cross-app delivery).",
   "已生成日志类，但清单里没找到 <application> 无法挂上 provider（注入失败：{r}）。App 仍能跑，只是没有日志上报。": "Log classes were generated, but no <application> was found in the manifest to attach the provider (injection failed: {r}). The app still runs, just without log reporting.",
   "当前指定了自定义 keystore，按发布包处理：不注壳 dex、不注入日志上报，包体与 gradle 构建等价。": "Custom keystore detected: treated as a release build (no shell dex, no log reporting) — the APK is equivalent to a gradle build.",

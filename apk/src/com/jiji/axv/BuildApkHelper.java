@@ -191,7 +191,7 @@ public class BuildApkHelper {
             if (manifestText == null || manifestText.trim().isEmpty()) {
                 manContent = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
                         + "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"" + pkg + "\">\n"
-                        + "  <uses-sdk android:minSdkVersion=\"24\" android:targetSdkVersion=\"34\" />\n"
+                        + "  <uses-sdk android:minSdkVersion=\"24\" android:targetSdkVersion=\"33\" />\n"
                         + "  <application android:label=\"" + xmlAttr(label) + "\">\n"
                         + "    <activity android:name=\"com.jiji.axv.shell.ShellActivity\" android:exported=\"true\">\n"
                         + "      <meta-data android:name=\"axv.layout\" android:value=\"" + xmlAttr(layout) + "\" />\n"
@@ -251,6 +251,9 @@ public class BuildApkHelper {
             // M498：AGP 清单占位符替换（真构建由 AGP 替 ${applicationId}；工具不替的话
             //  FileProvider 的 authorities="${applicationId}.fileprovider" 原样进包 → 运行期必崩）。合成清单无占位符，no-op
             manContent = substituteManifestPlaceholders(manContent, pkg, log);
+            // M506g：把 targetSdkVersion 夹到 ≤ 33（Android 14+ 对 targetSdk≥34 强制 registerReceiver 必须带
+            //  RECEIVER_EXPORTED/NOT_EXPORTED、前台服务类型等新约束，遗留代码大量 2 参 registerReceiver → 启动即崩）
+            manContent = clampTargetSdk(manContent);
             writeUtf8(man, manContent);
             log.append("使用 AndroidManifest.xml（").append(manContent.length()).append(" 字符）\n");
 
@@ -288,7 +291,7 @@ public class BuildApkHelper {
             linkArgs.add("-I"); linkArgs.add(fw.getAbsolutePath());
             linkArgs.add("--manifest"); linkArgs.add(man.getAbsolutePath());
             linkArgs.add("--min-sdk-version"); linkArgs.add("24");
-            linkArgs.add("--target-sdk-version"); linkArgs.add("34");
+            linkArgs.add("--target-sdk-version"); linkArgs.add("33");
             linkArgs.add("--auto-add-overlay");
             linkArgs.add("--java"); linkArgs.add(genDir.getAbsolutePath());
             linkArgs.add("--custom-package"); linkArgs.add(pkg);
@@ -2174,6 +2177,26 @@ public class BuildApkHelper {
             } catch (Throwable ignored) { /* 单个库 R 写失败不阻断，继续 */ }
         }
         log.append("库 R.java 生成（复制 app R）：").append(made).append(" 个库包（含 aar manifest 真 namespace）\n");
+    }
+
+    /** M506g：把清单里 android:targetSdkVersion 夹到 ≤ 33。Android 14（API 34）对 targetSdk≥34 的应用
+     *  强制一批新约束（Context.registerReceiver 必须带 RECEIVER_EXPORTED/NOT_EXPORTED、前台服务类型、
+     *  exact alarm 等）。第三方/遗留代码大量用 2 参 registerReceiver → 扫頁启动即 SecurityException 崩。
+     *  工具定位是「让任意项目能打包能跑」，统一夹到 33（不在 34 强制范围内），兼容性最好。
+     *  纯字符串处理（不走正则，避免转义坑）。清单没写 targetSdkVersion 则不处理——交给 aapt2 的 --target-sdk-version（已设 33）。 */
+    private static String clampTargetSdk(String m) {
+        if (m == null) return m;
+        String key = "android:targetSdkVersion=\"";
+        int i = m.indexOf(key);
+        if (i < 0) return m;
+        int vStart = i + key.length();
+        int vEnd = m.indexOf('"', vStart);
+        if (vEnd < 0) return m;
+        String num = m.substring(vStart, vEnd).trim();
+        int v;
+        try { v = Integer.parseInt(num); } catch (NumberFormatException e) { return m; }
+        if (v <= 33) return m;
+        return m.substring(0, vStart) + "33" + m.substring(vEnd);
     }
 
     /** M506e：读 aar 里 AndroidManifest.xml 的 package= 属性（=该库 R 类的真正 namespace）。解析失败返 null。 */

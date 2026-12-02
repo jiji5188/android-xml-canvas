@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { forceManifestPkg, dominantJavaPackage, rPackageFromSources, rPackagesFromSources } from "../lib/xml/find-launcher";
+import { forceManifestPkg, dominantJavaPackage, rPackageFromSources, rPackagesFromSources, buildConfigPackagesFromSources } from "../lib/xml/find-launcher";
 
 describe("forceManifestPkg (M268)", () => {
   it("改已有 package 属性", () => {
@@ -120,5 +120,41 @@ describe("rPackagesFromSources (M272)", () => {
 
   it("没引用 → 空数组", () => {
     expect(rPackagesFromSources([{ path: "a.java", code: "package p;\nclass A{}" }])).toEqual([]);
+  });
+});
+
+describe("buildConfigPackagesFromSources (M516)", () => {
+  it("改包名只改一半：旧包显式 import + 新包同包引用，都列出来", () => {
+    const srcs = [
+      // 新包，同包直接用（改包名后的典型写法）
+      { path: "a.java", code: "package com.momo.ReturnSystem2;\nclass A{String v=BuildConfig.VERSION_NAME;}" },
+      // 旧包残留，显式 import 旧包 BuildConfig
+      { path: "b.java", code: "package com.momo.ReturnSystem;\nimport com.momo.ReturnSystem.BuildConfig;\nclass B{String v=BuildConfig.VERSION_NAME;}" },
+    ];
+    const out = buildConfigPackagesFromSources(srcs);
+    expect(out).toContain("com.momo.ReturnSystem2");
+    expect(out).toContain("com.momo.ReturnSystem");
+    expect(out.length).toBe(2);
+  });
+
+  it("错误 import（指到不存在 BuildConfig 的包）也照样认——设备端会在那个包生成一份", () => {
+    const srcs = [
+      { path: "a.java", code: "package com.momo.ReturnSystem2;\nimport com.momo.ReturnSystem2.BuildConfig;\nclass A{String v=BuildConfig.VERSION_NAME;}" },
+    ];
+    expect(buildConfigPackagesFromSources(srcs)).toEqual(["com.momo.ReturnSystem2"]);
+  });
+
+  it("没引用 / 无 package → 空数组", () => {
+    expect(buildConfigPackagesFromSources([
+      { path: "a.java", code: "package p;\nclass A{}" },
+      { path: "b.java", code: "class B{}" },
+    ])).toEqual([]);
+  });
+
+  it("不误伤 R 引用和同名注释", () => {
+    const srcs = [
+      { path: "a.java", code: "package p;\n// BuildConfig 介绍\nclass A{int x=R.layout.a;}" },
+    ];
+    expect(buildConfigPackagesFromSources(srcs)).toEqual([]);
   });
 });

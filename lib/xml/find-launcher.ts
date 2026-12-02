@@ -186,8 +186,7 @@ export function rPackagesFromSources(
 ): string[] {
   const set = new Set<string>();
   for (const s of sources) {
-    const pkgM = s.code.match(/^\s*package\s+([\w.]+)(?:\s*;)?/m);
-    const filePkg = pkgM ? pkgM[1] : "";
+    const pkgM = s.code.match(/^\s*package\s+([\w.]+)(?:\s*;)?/m);    const filePkg = pkgM ? pkgM[1] : "";
     const importRs = s.code.matchAll(/^\s*import\s+([\w.]+)\.R\s*;/gm);
     let found = false;
     for (const m of importRs) {
@@ -197,6 +196,31 @@ export function rPackagesFromSources(
     if (!found && filePkg && /\bR\.(layout|id|drawable|string|menu|navigation|mipmap|raw|anim|animator|color|font|style|array)\b/.test(s.code)) {
       set.add(filePkg);
     }
+  }
+  return [...set];
+}
+
+/**
+ * M516：列出所有引用 BuildConfig 的包名。
+ * 与 rPackagesFromSources 同理：改包名只改一半、或多包共存时，
+ * 设备端只在 applicationId 包生成一份 BuildConfig.java 会整片报
+ * 「BuildConfig cannot be resolved to a variable」——按这个清单在每个包各生成一份。
+ *   1) 显式 `import <pkg>.BuildConfig;` → 该 pkg
+ *   2) 没 import 但同包直接用 BuildConfig.xxx → 文件所在 package
+ */
+export function buildConfigPackagesFromSources(
+  sources: { path: string; code: string }[],
+): string[] {
+  const set = new Set<string>();
+  for (const s of sources) {
+    const pkgM = s.code.match(/^\s*package\s+([\w.]+)(?:\s*;)?/m);
+    const filePkg = pkgM ? pkgM[1] : "";
+    const importBcs = [...s.code.matchAll(/^\s*import\s+([\w.]+)\.BuildConfig\s*;/gm)];
+    if (importBcs.length > 0) {
+      for (const m of importBcs) set.add(m[1]);
+      continue;
+    }
+    if (filePkg && /\bBuildConfig\s*\./.test(s.code)) set.add(filePkg);
   }
   return [...set];
 }

@@ -464,6 +464,35 @@ public class BuildApkHelper {
             log.append("BuildConfig.java 已生成（").append(pkg).append("，VERSION_CODE=").append(vc)
                     .append(", VERSION_NAME=").append(vn).append("）\n");
 
+            // M516：BuildConfig 跟 R.java 一样，按「代码里真正引用 BuildConfig 的包」各复制一份。
+            //  只写 applicationId 一份时，改包名改一半 / 反编译多包共存的项目会整片
+            //  「BuildConfig cannot be resolved to a variable」——工具不能只服务一种项目布局。
+            JSONArray bcPkgs = p.optJSONArray("bcPackages");
+            if (bcPkgs != null && bcPkgs.length() > 0) {
+                String bcText = bc.toString();
+                int bcMade = 0;
+                java.util.List<String> bcOwn = new java.util.ArrayList<>();
+                for (int i = 0; i < bcPkgs.length(); i++) {
+                    String ep = bcPkgs.optString(i, "").trim();
+                    if (ep.isEmpty() || ep.equals(pkg)) continue;
+                    if (hasOwnBuildConfig(javaSources, ep)) { bcOwn.add(ep); continue; }
+                    String body = bcText.replaceFirst("(?m)^package\\s+[\\w.]+\\s*;", "package " + ep + ";");
+                    File dst = new File(genDir, ep.replace('.', '/') + "/BuildConfig.java");
+                    File parent = dst.getParentFile();
+                    if (parent != null) parent.mkdirs();
+                    writeUtf8(dst, body);
+                    bcMade++;
+                }
+                if (bcMade > 0) {
+                    log.append("BuildConfig.java 复制到 ").append(bcMade)
+                            .append(" 个额外包（这些包里的代码直接引用 BuildConfig）\n");
+                }
+                if (!bcOwn.isEmpty()) {
+                    log.append("BuildConfig.java 跳过 ").append(String.join(", ", bcOwn))
+                            .append("（该包源码已自带 BuildConfig 类）\n");
+                }
+            }
+
             step = "pack";
             File packed = new File(outputsDir, "apk/packed.apk");
             java.util.List<byte[]> extraDex = new java.util.ArrayList<>();
@@ -2549,6 +2578,21 @@ public class BuildApkHelper {
             if (children != null) for (File c : children) deleteTree(c);
         }
         f.delete();
+    }
+
+    /** M516：源码里某个包是否已自带 BuildConfig 类（避免重复生成同名类） */
+    private static boolean hasOwnBuildConfig(JSONArray javaSources, String pkgName) {
+        if (javaSources == null || pkgName == null || pkgName.isEmpty()) return false;
+        for (int i = 0; i < javaSources.length(); i++) {
+            JSONObject s = javaSources.optJSONObject(i);
+            if (s == null) continue;
+            String code = s.optString("code", "");
+            if (code.isEmpty() || code.indexOf("class BuildConfig") < 0) continue;
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("(?m)^\\s*package\\s+([\\w.]+)\\s*;").matcher(code);
+            if (m.find() && pkgName.equals(m.group(1))) return true;
+        }
+        return false;
     }
 
     private static void writeUtf8(File f, String text) throws IOException {

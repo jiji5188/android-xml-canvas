@@ -38,6 +38,8 @@ export interface BuildApkInput {
   libs?: { path: string; base64: string }[];
   /** M272：项目里引用 R 的包名清单（多包共存/反编译工程），设备端给每个包复制一份 R.java */
   rPackages?: string[];
+  /** M516：项目里引用 BuildConfig 的包名清单（改包名只改一半/多包共存），设备端给每个包生成一份 BuildConfig.java */
+  bcPackages?: string[];
   /** M489：versionCode（从 build.gradle defaultConfig 解析；设备端生成 BuildConfig.VERSION_CODE 用，缺省 1） */
   versionCode?: number;
   /** M489：versionName（从 build.gradle defaultConfig 解析；设备端生成 BuildConfig.VERSION_NAME 用，缺省 "1.0"） */

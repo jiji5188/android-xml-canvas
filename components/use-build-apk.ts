@@ -24,7 +24,7 @@ import { buildResNameIndex, missingResourceRefs, collectExternalImports, missing
 import { withCurrentSource, withCurrentXml } from "@/lib/xml/editor-buffer";
 import { prepareFiles } from "@/lib/xml/native-render";
 import type { RenderFile } from "@/lib/xml/native-render";
-import { deriveLauncherFromSources, findLauncherActivity, readProjectManifest, forceManifestPkg, dominantJavaPackage, rPackageFromSources, rPackagesFromSources, parseManifestLauncher } from "@/lib/xml/find-launcher";
+import { deriveLauncherFromSources, findLauncherActivity, readProjectManifest, forceManifestPkg, dominantJavaPackage, rPackageFromSources, rPackagesFromSources, buildConfigPackagesFromSources, parseManifestLauncher } from "@/lib/xml/find-launcher";
 import { axvRuntimeSources, injectAxvLogProvider } from "@/lib/xml/axv-runtime";
 import { autofixJavaSources } from "@/lib/xml/java-autofix";
 import { collectProjectLibs, collectSharedLibs, dedupAarVersions, filterSharedByDeps, applyExcludes } from "@/lib/xml/project-libs";
@@ -617,6 +617,9 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
           releaseMode: typeof o.withShell === "boolean" ? !o.withShell : isRelease,
           libs: allBuildLibs.length ? allBuildLibs.map((l) => ({ path: l.rel, base64: l.base64 })) : undefined,
           rPackages: rPackagesFromSources(javaSources),
+          // M516：代码里引用 BuildConfig 的包（改包名只改一半 / 多包共存）→ 设备端每个包各生成一份，
+          //   不能只服务 applicationId 包那一种项目布局。
+          bcPackages: buildConfigPackagesFromSources(javaSourcesForBuild),
           // M489：build.gradle 的 versionCode/versionName 传给设备端 → 生成 BuildConfig.java
           //   （SettingsActivity 这类同包引用 BuildConfig.VERSION_NAME/VERSION_CODE 的类才能编过）
           ...(() => {

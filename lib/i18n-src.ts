@@ -3061,6 +3061,7 @@ export const SRC_EN: SrcDict = {
   "错误定位": "Error locations",
   "点击打开文件并跳到该行": "Click to open the file and jump to this line",
   "先打开一个项目目录，才能跳转到构建错误位置": "Open a project folder first to jump to build error locations",
+  "打开 {name} 失败（文件不存在？）": "Failed to open {name} (file missing?)",
   "本次没有输出日志": "No log output for this run",
   "打开项目": "Open project",
   "新建项目": "New project",

@@ -1648,7 +1648,7 @@ const allDrawableNames = useMemo(() => {
   useBackGuard(runOpen, () => setRunOpen(false), "run-preview");
   useBackGuard(histPanelOpen, () => setHistPanelOpen(false), "history-panel");
   useBackGuard(usesPanel !== null, () => setUsesPanel(null), "usages-panel");
-  const openBuildErrFile = makeOpenFileLine({ activeProject: activeProjectRef.current, openRel, jumpToCodeLine, loadEntry, setExportNote, tt });
+  const openBuildErrFile = makeOpenFileLine({ activeProject: activeProjectRef.current, openRel, jumpToCodeLine, loadEntry, setExportNote, aiFileIo, tt });
 
   return (
     <div

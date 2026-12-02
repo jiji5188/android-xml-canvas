@@ -15,6 +15,8 @@ import { t as tt } from "@/lib/i18n-src";
 import { diagRanges as calcDiagRanges, type DiagInfo } from "@/lib/xml/diag-deco";
 import { symbolDoc } from "@/lib/xml/java-doc";
 import { readClipboardNative } from "@/lib/xml/native-save";
+import { matchHexColorText } from "@/lib/xml/color-sel";
+import { ColorPicker } from "./ColorPicker";
 import { SEL_MENU_AFTER_UP_MS, SEL_MENU_SETTLE_MS, SEL_MENU_LONGPRESS_FALLBACK_MS, shouldOpenSelMenu, shouldHideMenuOnSelChange } from "@/lib/xml/code-sel-menu";
 import { codeHint } from "@/lib/xml/diag-hints";
 import { useOutsidePointerdown } from "./use-outside-pointerdown";
@@ -751,6 +753,8 @@ export function CodeEditor({
   } | null>(null);
   /** M404:文档浮层（选中类/方法的 Javadoc/KDoc + 签名，或资源引用说明），非 null 时渲染 */
   const [ctxDocShow, setCtxDocShow] = useState<{ title: string; body: string } | null>(null);
+  /** M512：颜色选择器（选中文本是 hex 颜色时，长按菜单里出现；确认后原位替换选区） */
+  const [colorPickerSel, setColorPickerSel] = useState<{ value: string; from: number; to: number } | null>(null);
   /** M470：长按菜单改「选完文本松手才弹」——按住状态 / 选区稳定性计时 / 程序改选区抑制 三个 ref */
   const selPointerDown = useRef(false);
   const selMenuTimer = useRef<number | null>(null);
@@ -936,6 +940,18 @@ export function CodeEditor({
     window.setTimeout(() => findRef.current?.focus(), 30);
   }, [closeCtxMenu, selectionText]);
 
+  /** M512：颜色选择器确认 → 原位替换捕获的选区 */
+  const replaceSelWithColor = useCallback(
+    (next: string) => {
+      const v = viewRef.current;
+      setColorPickerSel(null);
+      if (!v || !colorPickerSel) return;
+      v.dispatch({ changes: { from: colorPickerSel.from, to: colorPickerSel.to, insert: next } });
+      v.focus();
+    },
+    [colorPickerSel],
+  );
+
   /** M404:长按/右键 触发点：构建菜单项 */
   const openCtxMenu = useCallback(
     (clientX: number, clientY: number) => {
@@ -971,6 +987,20 @@ export function CodeEditor({
           key: "doc", icon: "article", label: tt("查看文档"),
           run: () => {
             setCtxDocShow({ title: docTitle, body: docContent });
+            setCtxMenu(null);
+          },
+        });
+      }
+      // M512：选中的是 hex 颜色字面量（#RGB/#ARGB/#RRGGBB/#AARRGGBB）→ 多一项「颜色选择器」
+      const colorSel = hasSel ? matchHexColorText(selText) : null;
+      if (colorSel) {
+        items.push({
+          key: "color", icon: "palette", label: tt("颜色选择器"),
+          run: () => {
+            const vv = viewRef.current;
+            const s = vv?.state.selection.main;
+            if (!vv || !s || s.empty) return;
+            setColorPickerSel({ value: colorSel, from: s.from, to: s.to });
             setCtxMenu(null);
           },
         });
@@ -2104,6 +2134,16 @@ export function CodeEditor({
             </div>
             <div className="axv-code-ctxdoc-body">{ctxDocShow.body}</div>
           </div>
+        ) : null}
+        {/* M512：颜色选择器（选中文本是 hex 颜色时从长按菜单进入；确认后替换选区文本） */}
+        {colorPickerSel ? (
+          <ColorPicker
+            value={colorPickerSel.value}
+            label={tt("颜色选择器")}
+            abovePage
+            onConfirm={replaceSelWithColor}
+            onClose={() => setColorPickerSel(null)}
+          />
         ) : null}
       </div>
 

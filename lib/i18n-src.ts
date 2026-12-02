@@ -3309,6 +3309,7 @@ export const SRC_EN: SrcDict = {
 
   // ---- M508 一键调试脚手架 ----
   "一键脚手架": "One-click scaffold",
+  "颜色选择器": "Color picker",
   "脚手架目标（内存生成，不写进你的项目文件）": "Scaffold target (generated in memory, never written to your project files)",
   "类名": "Class name",
   "方法名": "Method name",

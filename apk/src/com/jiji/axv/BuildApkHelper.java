@@ -2180,8 +2180,10 @@ public class BuildApkHelper {
                 while ((r = is.read(buf)) > 0) bos.write(buf, 0, r);
             }
             String xml = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
-            // 只取根 <manifest ...> 标签内的 package="..."（前面第一个）
-            int i = xml.indexOf("package=");
+            // 锚定根 <manifest 标签，只从它之后找 package="..."，避免注释/其他内容里的伪命中
+            int mt = xml.indexOf("<manifest");
+            int from = mt >= 0 ? mt : 0;
+            int i = xml.indexOf("package=", from);
             if (i < 0) return null;
             int q1 = xml.indexOf('"', i);
             if (q1 < 0) return null;

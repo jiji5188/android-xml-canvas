@@ -409,7 +409,7 @@ public class BuildApkHelper {
                     if (rp.endsWith("/R.java") || rp.endsWith("\\R.java")) { appRText = readUtf8(new java.io.File(rp)); break; }
                 }
             }
-            generateLibraryRs(genDir, appRText, libs, pkg, log);
+            generateLibraryRs(genDir, appRText, libs, pkg, log, root);
 
             // M504：诊断——把 app R 里 AppCompatTheme styleable 数组的前几值打出来，
             //  下次崩溃时对照 resources.arsc 的 attr 真 ID 就能判「R 值对不对得上」。
@@ -2103,6 +2103,14 @@ public class BuildApkHelper {
      */
     private void generateLibraryRs(File genDir, String appRText,
                                    JSONArray libs, String appPkg, StringBuilder log) {
+        generateLibraryRs(genDir, appRText, libs, appPkg, log, null);
+    }
+
+    /** M506e：带 root 的重载——能从 root/intermediates/androidx/*.aar 读 AndroidManifest.xml 的
+     *  package= 拿「每个库真正的 R namespace」（如 constraintlayout 的 R 在 androidx.constraintlayout.WIDGET，
+     *  不是顶层 androidx.constraintlayout）。无 root 时退化成老逻辑（仅硬编码顶层包名）。 */
+    private void generateLibraryRs(File genDir, String appRText,
+                                   JSONArray libs, String appPkg, StringBuilder log, File root) {
         if (appRText == null || appRText.isEmpty()) {
             log.append("库 R.java 跳过：没拿到 app R.java 文本\n");
             return;
@@ -2120,7 +2128,20 @@ public class BuildApkHelper {
                 if (ns != null) namespaces.add(ns);
             }
         }
-        // 工具内置 androidx 插件包里带资源、会引用自身 R 的库（无论用户 libs 有没有列，都补上）
+        // M506e：从内置 androidx aar 的 AndroidManifest.xml 读每个库真正的 R namespace（package= 属性）。
+        // constraintlayout 的 package=androidx.constraintlayout.WIDGET；recyclerview=androidx.recyclerview；
+        // 旧硬编码只给顶层包，constraintlayout 会缺 androidx.constraintlayout.WIDGET.R → 启动 CNFE。
+        if (root != null) {
+            File axDir = new File(root, "intermediates/androidx");
+            File[] aars = axDir.isDirectory() ? axDir.listFiles((d, n) -> n.endsWith(".aar")) : null;
+            if (aars != null) {
+                for (File aar : aars) {
+                    String pkg = aarPackage(aar);
+                    if (pkg != null && !pkg.isEmpty()) namespaces.add(pkg);
+                }
+            }
+        }
+        // 兼容兼底：工具内置 androidx 插件包里带资源、会引用自身 R 的库（无论用户 libs 有没有列，都补上）
         for (String ns : new String[]{
                 "androidx.appcompat", "com.google.android.material", "androidx.cardview",
                 "androidx.coordinatorlayout", "androidx.constraintlayout", "androidx.recyclerview",
@@ -2145,7 +2166,29 @@ public class BuildApkHelper {
                 made++;
             } catch (Throwable ignored) { /* 单个库 R 写失败不阻断，继续 */ }
         }
-        log.append("库 R.java 生成（复制 app R）：").append(made).append(" 个库包\n");
+        log.append("库 R.java 生成（复制 app R）：").append(made).append(" 个库包（含 aar manifest 真 namespace）\n");
+    }
+
+    /** M506e：读 aar 里 AndroidManifest.xml 的 package= 属性（=该库 R 类的真正 namespace）。解析失败返 null。 */
+    private static String aarPackage(File aar) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(aar)) {
+            java.util.zip.ZipEntry e = zf.getEntry("AndroidManifest.xml");
+            if (e == null) return null;
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            try (java.io.InputStream is = zf.getInputStream(e)) {
+                byte[] buf = new byte[4096]; int r;
+                while ((r = is.read(buf)) > 0) bos.write(buf, 0, r);
+            }
+            String xml = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            // 只取根 <manifest ...> 标签内的 package="..."（前面第一个）
+            int i = xml.indexOf("package=");
+            if (i < 0) return null;
+            int q1 = xml.indexOf('"', i);
+            if (q1 < 0) return null;
+            int q2 = xml.indexOf('"', q1 + 1);
+            if (q2 < 0) return null;
+            return xml.substring(q1 + 1, q2);
+        } catch (Throwable t) { return null; }
     }
 
 

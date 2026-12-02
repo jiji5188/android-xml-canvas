@@ -1028,7 +1028,7 @@ public class MainActivity extends Activity {
                 if (cm == null || !cm.hasPrimaryClip()) return "";
                 android.content.ClipData clip = cm.getPrimaryClip();
                 if (clip == null || clip.getItemCount() == 0) return "";
-                CharSequence cs = clip.getItemAt(0).coerceToText(this);
+                CharSequence cs = clip.getItemAt(0).coerceToText(MainActivity.this);
                 return cs == null ? "" : cs.toString();
             } catch (Throwable t) {
                 Log.e(TAG, "readClipboard", t);

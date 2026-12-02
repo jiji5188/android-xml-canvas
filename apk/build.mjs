@@ -41,6 +41,29 @@ if (!fs.existsSync(path.join(outDir, "xml", "index.html"))) {
   process.exit(1);
 }
 
+// M513c 硬护栏：out/ 不能比源码旧，否则打出的包装的是旧 JS（版本号新、代码旧，已踩两次）
+{
+  const outTime = fs.statSync(path.join(outDir, "xml", "index.html")).mtimeMs;
+  const watched = ["components", "lib", "app", "public", "package.json", "next.config.ts"];
+  let newest = 0;
+  let newestAt = "";
+  const walk = (p) => {
+    let st;
+    try { st = fs.statSync(p); } catch { return; }
+    if (st.isDirectory()) {
+      for (const f of fs.readdirSync(p)) walk(path.join(p, f));
+      return;
+    }
+    if (st.mtimeMs > newest) { newest = st.mtimeMs; newestAt = path.relative(repoRoot, p); }
+  };
+  for (const w of watched) walk(path.join(repoRoot, w));
+  if (newest > outTime) {
+    console.error("[build.mjs] ✗ out/ 比源码旧（out=" + new Date(outTime).toLocaleString() + "，最新改动=" + newestAt + " " + new Date(newest).toLocaleString() + "）");
+    console.error("           先跑 npx next build，否则 APK 里会是旧 JS（版本号新但代码旧的假发热）");
+    process.exit(1);
+  }
+}
+
 // 2) 拷静态站进 assets/www
 const www = path.join(apk, "assets", "www");
 fs.rmSync(path.join(apk, "assets"), { recursive: true, force: true });

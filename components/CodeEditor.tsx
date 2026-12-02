@@ -15,7 +15,7 @@ import { t as tt } from "@/lib/i18n-src";
 import { diagRanges as calcDiagRanges, type DiagInfo } from "@/lib/xml/diag-deco";
 import { symbolDoc } from "@/lib/xml/java-doc";
 import { readClipboardNative, copyTextNative } from "@/lib/xml/native-save";
-import { matchHexColorText } from "@/lib/xml/color-sel";
+import { matchHexColorText, findHexColorInText } from "@/lib/xml/color-sel";
 import { ColorPicker } from "./ColorPicker";
 import { SEL_MENU_AFTER_UP_MS, SEL_MENU_SETTLE_MS, SEL_MENU_LONGPRESS_FALLBACK_MS, shouldOpenSelMenu, shouldHideMenuOnSelChange } from "@/lib/xml/code-sel-menu";
 import { codeHint } from "@/lib/xml/diag-hints";
@@ -1030,16 +1030,36 @@ export function CodeEditor({
           },
         });
       }
-      // M512：选中的是 hex 颜色字面量（#RGB/#ARGB/#RRGGBB/#AARRGGBB）→ 多一项「颜色选择器」
-      const colorSel = hasSel ? matchHexColorText(selText) : null;
-      if (colorSel) {
+      // M512/M513b：选中文本里含 hex 颜色 token（#RGB/#ARGB/#RRGGBB/#AARRGGBB）→ 多一项「颜色选择器」；
+      // Android 长按的原生选区常不纯（少 # 或多相邻字符），所以用 findHexColorInText 在选区内找 token，
+      // 替换时也只换命中的 token。定位需要选区在文档里的位置（CM 或原生 posAtDOM）
+      const selRange = (() => {
+        const vv = viewRef.current;
+        if (!vv) return null;
+        const s = vv.state.selection.main;
+        if (!s.empty) return { from: s.from, to: s.head };
+        const n = nativeSelection();
+        if (!n.text) return null;
+        try {
+          const g = window.getSelection();
+          if (!g || g.rangeCount === 0) return null;
+          const r = g.getRangeAt(0);
+          const from = vv.posAtDOM(r.startContainer, r.startOffset);
+          const to = vv.posAtDOM(r.endContainer, r.endOffset);
+          if (from >= 0 && to > from) return { from, to };
+        } catch {
+          /* 换算失败当无选区 */
+        }
+        return null;
+      })();
+      const colorHit = hasSel ? findHexColorInText(selText) : null;
+      if (colorHit && selRange) {
         items.push({
           key: "color", icon: "palette", label: tt("颜色选择器"),
           run: () => {
-            const vv = viewRef.current;
-            const s = vv?.state.selection.main;
-            if (!vv || !s || s.empty) return;
-            setColorPickerSel({ value: colorSel, from: s.from, to: s.to });
+            const f = selRange.from + colorHit.from;
+            const t2 = selRange.from + colorHit.to;
+            setColorPickerSel({ value: colorHit.value, from: f, to: t2 });
             setCtxMenu(null);
           },
         });

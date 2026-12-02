@@ -20,3 +20,14 @@ export function matchHexColorText(t: string): string | null {
   if (!HEX_LENS.includes(hex.length)) return null;
   return s;
 }
+
+/** M513b：Android 长按选词常把选区弄得「不纯」（少个 #、多上相邻标签字符）；
+ * 在选中文本里找第一个 hex 颜色 token（带在选区内的偏移），命中即可弹「颜色选择器」，
+ * 替换时只替换命中的 token，不碰选区里的其它内容 */
+export function findHexColorInText(t: string): { value: string; from: number; to: number } | null {
+  const s = t || "";
+  const re = /#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})(?![0-9A-Fa-f])/g;
+  const m = re.exec(s);
+  if (!m) return null;
+  return { value: m[0], from: m.index, to: m.index + m[0].length };
+}

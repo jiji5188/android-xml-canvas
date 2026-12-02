@@ -1,9 +1,10 @@
 // @vitest-environment node
 // M512：长按菜单「颜色选择器」——选中文本是 hex 颜色字面量时才显示
+// M513b：选区不纯（Android 长按多带相邻字符）→ findHexColorInText 在选区内找 token
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { matchHexColorText } from "@/lib/xml/color-sel";
+import { matchHexColorText, findHexColorInText } from "@/lib/xml/color-sel";
 
 describe("M512 matchHexColorText 判定", () => {
   it("标准 6 位 #RRGGBB → 命中（保留原大小写）", () => {
@@ -30,13 +31,36 @@ describe("M512 matchHexColorText 判定", () => {
   });
 });
 
+describe("M513b findHexColorInText（选区内找颜色 token）", () => {
+  it("整段就是颜色：偏移 0", () => {
+    expect(findHexColorInText("#7AD0FF")).toEqual({ value: "#7AD0FF", from: 0, to: 7 });
+  });
+
+  it("选区不纯（Android 长按多带相邻字符）：找到内部 token 及其偏移", () => {
+    expect(findHexColorInText("> #7AD0FF</color>")).toEqual({ value: "#7AD0FF", from: 2, to: 9 });
+    expect(findHexColorInText("  #F00  ")).toEqual({ value: "#F00", from: 2, to: 6 });
+  });
+
+  it("8 位不被截成 6/3 位（尾后不能还跟着 hex 数字）", () => {
+    expect(findHexColorInText("#80FF0000")).toEqual({ value: "#80FF0000", from: 0, to: 9 });
+    expect(findHexColorInText("#12345")).toBeNull(); // 5 位不是合法 Android hex
+  });
+
+  it("非颜色返回 null", () => {
+    expect(findHexColorInText("colorPrimary")).toBeNull();
+    expect(findHexColorInText("@color/primary")).toBeNull();
+    expect(findHexColorInText("")).toBeNull();
+  });
+});
+
 describe("M512 CodeEditor 接线（源码护栏）", () => {
   const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
 
-  it("菜单项只在颜色命中时添加 + 点开捕获选区范围", () => {
-    expect(SRC).toContain("matchHexColorText(selText)");
-    expect(SRC).toContain('"颜色选择器"');
-    expect(SRC).toContain("setColorPickerSel({ value: colorSel, from: s.from, to: s.to })");
+  it("M513b：颜色项改用 findHexColorInText + 选区文档位置（CM 或原生 posAtDOM）", () => {
+    expect(SRC).toContain("findHexColorInText(selText)");
+    expect(SRC).toContain("vv.posAtDOM(r.startContainer, r.startOffset)");
+    expect(SRC).toContain("if (colorHit && selRange)");
+    expect(SRC).toContain("tt(\"颜色选择器\")");
   });
 
   it("确认后原位替换捕获的选区（不是当前光标）", () => {

@@ -877,6 +877,16 @@ public class BuildApkHelper {
         if (genDir != null && genDir.isDirectory()) {
             walkJava(genDir, rFiles);
         }
+        // M515：显式确保设备端生成的 BuildConfig.java 进 ECJ 源清单（不再只依赖 walkJava 的盲扫）。
+        //  之前个别构建日志里 SettingsActivity 报「BuildConfig cannot be resolved to a variable」——
+        //  根因是生成的 BuildConfig.java 没稳定进 ECJ 参数表。这里按 appPkg 精确定位、缺则补、并打日志。
+        if (genDir != null && appPkg != null && appPkg.length() > 0) {
+            File bc = new File(new File(genDir, appPkg.replace('.', '/')), "BuildConfig.java");
+            String bcp = bc.getAbsolutePath();
+            if (bc.isFile() && !rFiles.contains(bcp)) rFiles.add(bcp);
+            log.append("BuildConfig.java（").append(bcp).append("）：")
+                    .append(bc.isFile() ? "存在，已加入 ECJ 源清单" : "不存在！（源码会报 cannot be resolved）").append("\n");
+        }
         log.append("编译 ").append(files.size()).append(" 个 java + ").append(rFiles.size()).append(" 个 R.java\n");
         // M278/P0-1：打印完整源码清单（文件名）+ 预检查（收到的 vs 实际落盘的），方便排查漏文件
         int written = files.size();
@@ -951,6 +961,14 @@ public class BuildApkHelper {
         java.util.Collections.addAll(ecjArgsList, "-source", "11", "-target", "11", "-nowarn",
                 "-encoding", "UTF-8", "-classpath", cp.toString(),
                 "-d", clsDir.getAbsolutePath());
+        // M515：源码路径也纳入 -sourcepath（工程源码目录 + 生成目录）。即使个别设备上显式文件列表
+        //  因故漏掉 BuildConfig.java/R.java，ECJ 也能从源码路径把同包类型解析出来，双保险。
+        {
+            StringBuilder spath = new StringBuilder(srcDir.getAbsolutePath());
+            if (genDir != null) spath.append(File.pathSeparator).append(genDir.getAbsolutePath());
+            ecjArgsList.add("-sourcepath");
+            ecjArgsList.add(spath.toString());
+        }
         // M251：-proc:none 关注解处理器（APT）。ECJ 的 initializeAnnotationProcessorManager 会
         // 加载 javax.annotation.processing.* / javax.tools.*（JDK java.compiler 模块，Android 没有），
         // 报 NoClassDefFoundError: ProcessingEnvironment。我们的 Java 是布局胶水不用 APT，

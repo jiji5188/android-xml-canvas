@@ -1156,10 +1156,10 @@ export function CodeEditor({
       const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
       if (!el || !host.contains(el)) return; // 选区在别处，不管
       // M511：菜单已开着时，拖动选择手柄/光标移动中先隐藏，松手（选区不再变）后再弹
-      if (shouldHideMenuOnSelChange({ menuOpen: ctxMenuRef.current !== null, suppressed: false })) {
-        closeCtxMenuRef.current();
-      }
-      if (!gate()) return;
+      // M512b：hideMenu 后 DOM 还没移除，gate 里 menuOpen 仍为 true 会误拦 → 本次跳过这层检查
+      const hidMenu = shouldHideMenuOnSelChange({ menuOpen: ctxMenuRef.current !== null, suppressed: false });
+      if (hidMenu) closeCtxMenuRef.current();
+      if (!gate() && !hidMenu) return;
       clearTimer();
       selMenuTimer.current = window.setTimeout(() => {
         selMenuTimer.current = null;

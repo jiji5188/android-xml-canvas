@@ -97,6 +97,11 @@ describe("M511 长按松手才弹 + 拖选隐藏 + 原生粘贴", () => {
     expect(SRC).toContain("closeCtxMenuRef.current();");
   });
 
+  it("隐藏后本次不被 menuOpen 误拦（只产生一次 selectionchange 也能弹回）", () => {
+    expect(SRC).toContain("const hidMenu = shouldHideMenuOnSelChange");
+    expect(SRC).toContain("if (!gate() && !hidMenu) return;");
+  });
+
   it("粘贴优先走原生读剪贴板（APK 壳）", () => {
     expect(SRC).toContain("readClipboardNative");
     expect(NSRC).toContain("export function readClipboardNative");

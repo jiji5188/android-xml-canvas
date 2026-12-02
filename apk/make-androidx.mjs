@@ -27,6 +27,7 @@ const WANT = [
   "cardview-1.0.0",
   "collection-1.0.0",
   "constraintlayout-1.0.0",
+  "constraintlayout-core-1.0.4",
   "coordinatorlayout-1.0.0",
   "core-1.0.0",
   "core-common-2.0.0",

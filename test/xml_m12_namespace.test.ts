@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { namespaceIssues, fixNamespacePrefixes, ANDROID_ONLY_ATTRS } from "../lib/xml/namespace";
+import { namespaceIssues, fixNamespacePrefixes, ANDROID_ONLY_ATTRS, invalidAndroidAttrIssues } from "../lib/xml/namespace";
 import { lintXml } from "../lib/xml/lint";
 import { exportLayoutXml } from "../lib/xml/export";
 import { SAMPLE_PROJECTS } from "../lib/xml/sample-projects";
@@ -52,6 +52,30 @@ describe("M12 属性命名空间（aapt 编译通过性）", () => {
     const src = `<com.google.android.material.button.MaterialButton android:cornerRadius="8dp" />`;
     const found = namespaceIssues(src);
     expect(found.map((i) => i.to)).toEqual(["app:cornerRadius"]);
+  });
+
+  it("M532：android:backgroundColor 不存在，lintXml 报错并建议 background", () => {
+    const src = `<TextView\n  android:layout_width="wrap_content"\n  android:backgroundColor="#FF5722" />`;
+    const bad = invalidAndroidAttrIssues(src);
+    expect(bad).toHaveLength(1);
+    expect(bad[0].line).toBe(3);
+    expect(bad[0].from).toBe("android:backgroundColor");
+    expect(bad[0].suggest).toBe("android:background");
+    const issues = lintXml(src);
+    const hit = issues.find((i) => i.message.includes("backgroundColor"));
+    expect(hit).toBeTruthy();
+    expect(hit!.level).toBe("warn");
+    expect(hit!.fix?.to).toBe("android:background");
+  });
+
+  it("M532：真平台属性不误报（background/textSize/layout_marginTop 都不在表里）", () => {
+    const src = `<TextView android:background="#FFF" android:textSize="14sp"\n  android:layout_marginTop="8dp" android:paddingStart="4dp" />`;
+    expect(invalidAndroidAttrIssues(src)).toHaveLength(0);
+  });
+
+  it("M532：manifest 不适用 View 属性规则，不报", () => {
+    const src = `<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="x" /></manifest>`;
+    expect(invalidAndroidAttrIssues(src)).toHaveLength(0);
   });
 
   it("fixNamespacePrefixes 改前缀并补 xmlns:app", () => {

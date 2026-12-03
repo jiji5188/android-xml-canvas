@@ -3,7 +3,7 @@
 // 不做属性语义校验（那是渲染层 issues 的事）。
 
 import { childRuleOf, isRootOnlyTag, shortTag } from "./child-rules";
-import { namespaceIssues } from "./namespace";
+import { invalidAndroidAttrIssues, namespaceIssues } from "./namespace";
 import { lineOf, lineStarts } from "./text-pos";
 
 export interface LintIssue {
@@ -41,6 +41,16 @@ export function lintXml(src: string): LintIssue[] {
         ns.to === "style"
           ? `android:style 不是带命名空间的属性，应写成 style="@style/…"`
           : `${ns.from} 是 androidx/Material 属性，必须写成 ${ns.to}（否则 aapt 报 No resource identifier found）`,
+    });
+  }
+  // M532：android: 下不存在的属性（如 backgroundColor）→ aapt 报 attribute not found，编辑期提前拦
+  for (const bad of invalidAndroidAttrIssues(src)) {
+    const single = /^android:[A-Za-z0-9_]+$/.test(bad.suggest);
+    issues.push({
+      line: bad.line,
+      level: "warn",
+      message: `${bad.from} 在 Android 框架里不存在（aapt 报 attribute not found），应写成 ${bad.suggest}`,
+      fix: single ? { from: bad.from, to: bad.suggest, label: `改为 ${bad.suggest}` } : undefined,
     });
   }
   const stack: { tag: string; line: number; kids: number; reported: Set<string> }[] = [];

@@ -133,6 +133,46 @@ export const ANDROID_ONLY_ATTRS = new Set<string>([
 /** 完全不带命名空间的属性（写成 android:style 是 aapt 报错的主力） */
 export const NO_NAMESPACE_ATTRS = new Set<string>(["style", "class"]);
 
+/** M532：android: 下**根本不存在**的属性（常见误写），aapt 会报「attribute not found」。
+ *  只收高置信度、确定不存在的（宁漏不误，拿不准的不列）。值 = 建议写法。 */
+export const INVALID_ANDROID_ATTRS: Record<string, string> = {
+  backgroundColor: "android:background",
+  fontSize: "android:textSize",
+  textAlign: "android:gravity",
+  lineHeight: "android:lineSpacingExtra",
+  hintColor: "android:textColorHint",
+  paddingHorizontal: "android:paddingStart / android:paddingEnd",
+  paddingVertical: "android:paddingTop / android:paddingBottom",
+  margin: "android:layout_margin",
+  marginLeft: "android:layout_marginLeft",
+  marginRight: "android:layout_marginRight",
+  marginTop: "android:layout_marginTop",
+  marginBottom: "android:layout_marginBottom",
+  borderColor: "android:background（用 shape drawable 的 stroke）",
+  borderWidth: "android:background（用 shape drawable 的 stroke）",
+};
+
+export interface InvalidAttrIssue {
+  line: number;
+  from: string;
+  suggest: string;
+}
+
+/** 找出 android: 下不存在的属性（backgroundColor 之类），给编辑期预警 + 建议写法 */
+export function invalidAndroidAttrIssues(src: string): InvalidAttrIssue[] {
+  const out: InvalidAttrIssue[] = [];
+  // manifest 里的 android:* 是另一套平台属性（icon/label…），不适用 View 属性规则
+  if (/<manifest[\s>]/.test(src) || /<application[\s>]/.test(src)) return out;
+  const lines = src.split(/\r?\n/);
+  lines.forEach((text, i) => {
+    for (const m of text.matchAll(/\bandroid:([A-Za-z0-9_]+)\s*=/g)) {
+      const sug = INVALID_ANDROID_ATTRS[m[1]];
+      if (sug) out.push({ line: i + 1, from: `android:${m[1]}`, suggest: sug });
+    }
+  });
+  return out;
+}
+
 export interface NamespaceIssue {
   /** 1 基行号 */
   line: number;

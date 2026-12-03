@@ -99,6 +99,24 @@ describe("M535 源码护栏：不再有指针状态机", () => {
   });
 });
 
+describe("M540 拖动选择手柄后的选区记忆", () => {
+  const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
+
+  it("selectionchange 时把有效选区换算成文档位置记住", () => {
+    expect(SRC).toContain("lastSelRangeRef");
+    expect(SRC).toContain("v0.posAtDOM(r0.startContainer, r0.startOffset)");
+  });
+
+  it("点按判断的选区优先级：CM → 原生 → 记忆", () => {
+    expect(SRC).toContain("visibleNativeSelRange(view) ??");
+    expect(SRC).toContain("remembered.to <= view.state.doc.length");
+  });
+
+  it("文档变更后记忆作废（位置会漂）", () => {
+    expect(SRC).toContain("lastSelRangeRef.current = null;");
+  });
+});
+
 describe("M511 shouldHideMenuOnSelChange（保留）", () => {
   it("菜单开着且非程序选区 → 隐藏；程序选区 → 不隐藏", () => {
     expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: false })).toBe(true);

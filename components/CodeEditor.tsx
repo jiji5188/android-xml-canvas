@@ -781,6 +781,9 @@ export function CodeEditor({
   const ctxMenuOpenedAt = useRef(0);
   /** M538：菜单弹出时拍的选区快照（安卓长按后 WebView 可能把原生选区清掉，复制/剪切靠它保底） */
   const ctxSelTextRef = useRef("");
+  /** M540：最后一次有效的选中范围（文档位置）——拖动选择手柄（左/右耳）时 CM 不知道选区，
+   *  而 WebView 可能在拖完把原生选区重置为 collapsed；点按判断时用这条记忆保底（文档一变就作废） */
+  const lastSelRangeRef = useRef<{ from: number; to: number } | null>(null);
   useEffect(() => {
     if (ctxMenu) ctxMenuOpenedAt.current = Date.now();
   }, [ctxMenu]);
@@ -1191,6 +1194,20 @@ export function CodeEditor({
       const node = s.getRangeAt(0).commonAncestorContainer;
       const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
       if (!el || !host.contains(el)) return; // 选区在别处，不管
+      // M540：把这次有效选区换算成文档位置记下（拖选择手柄后 WebView 重置选区也能靠它）
+      const v0 = viewRef.current;
+      if (v0) {
+        try {
+          const r0 = s.getRangeAt(0);
+          const f0 = v0.posAtDOM(r0.startContainer, r0.startOffset);
+          const t0 = v0.posAtDOM(r0.endContainer, r0.endOffset);
+          if (f0 !== t0) {
+            lastSelRangeRef.current = { from: Math.min(f0, t0), to: Math.max(f0, t0) };
+          }
+        } catch {
+          /* 选区边界落在编辑器外，忽略 */
+        }
+      }
       // 选区变了 → 已打开的菜单先隐藏（拖手柄/改选区时别挡视线）
       // M538：刚弹出的 500ms 内不关——安卓长按后选区会再变几次，会把刚弹的菜单闪没
       if (Date.now() - ctxMenuOpenedAt.current > 500 &&
@@ -1703,12 +1720,17 @@ export function CodeEditor({
             // M57:记下「本次变更是我自己发出的」,父层回灌同一个 value 时不要回写
             lastEmittedRef.current = s;
             onChangeRef.current(s);
+            // M540：文档变了位置就会漂，旧的选区记忆作废
+            lastSelRangeRef.current = null;
             // M441：一输入文字就销毁长按/右键菜单（菜单开着时按键盘输入，菜单会挡着看结果）
             closeCtxMenuRef.current?.();
           }
           if (u.selectionSet || u.docChanged) {
             const head = u.state.selection.main.head;
             onCursorLineRef.current?.(u.state.doc.lineAt(head).number);
+            // M540：CM 选区有内容就记下范围（无选区/文档变更则作废）
+            const m = u.state.selection.main;
+            lastSelRangeRef.current = m.empty ? null : { from: m.from, to: m.to };
           }
           // M45:光标/内容变了重算候选(防抖)
           if (u.docChanged || u.selectionSet) scheduleSuggest();
@@ -1727,9 +1749,12 @@ export function CodeEditor({
             // 不是自动弹——平时选完不弹，只有用户再点一次选区才弹）
             if (coarsePointer && e.button === 0 && !e.ctrlKey && !e.metaKey && openSelMenuRef.current) {
               const cmSel = view.state.selection.main;
+              // M540：CM 不知道 → 原生选区；原生也被 WebView 清了 → 用最后一次记住的选区范围
+              const remembered = lastSelRangeRef.current;
               const range = !cmSel.empty
                 ? { from: cmSel.from, to: cmSel.to }
-                : visibleNativeSelRange(view);
+                : visibleNativeSelRange(view) ??
+                  (remembered && remembered.to <= view.state.doc.length ? remembered : null);
               if (range) {
                 const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
                 if (isPosInSelection(pos, range.from, range.to)) {

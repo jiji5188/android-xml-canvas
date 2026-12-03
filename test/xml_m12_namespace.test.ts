@@ -41,6 +41,19 @@ describe("M12 属性命名空间（aapt 编译通过性）", () => {
     expect(ANDROID_ONLY_ATTRS.has("columnCount")).toBe(true);
   });
 
+  it("M531：android:backgroundTint 是 View 真平台属性，不报", () => {
+    const src = `<View android:backgroundTint="#FF5722" android:backgroundTintMode="src_over" />`;
+    expect(namespaceIssues(src)).toHaveLength(0);
+    expect(ANDROID_ONLY_ATTRS.has("backgroundTint")).toBe(true);
+    expect(ANDROID_ONLY_ATTRS.has("backgroundTintMode")).toBe(true);
+  });
+
+  it("M531：真库属性（cornerRadius）仍报 app:", () => {
+    const src = `<com.google.android.material.button.MaterialButton android:cornerRadius="8dp" />`;
+    const found = namespaceIssues(src);
+    expect(found.map((i) => i.to)).toEqual(["app:cornerRadius"]);
+  });
+
   it("fixNamespacePrefixes 改前缀并补 xmlns:app", () => {
     const src = `<androidx.cardview.widget.CardView
   xmlns:android="http://schemas.android.com/apk/res/android"

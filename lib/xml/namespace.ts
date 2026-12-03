@@ -113,8 +113,11 @@ export const ANDROIDX_ATTRS = new Set<string>([
 
 /** 平台属性里**没有**这些名字，所以写成 android: 一定编译不过；
  * 但 GridLayout 的 columnCount / layout_columnWeight 等确实是平台属性，绝不能改。
- */
+ * M531：backgroundTint / backgroundTintMode 是 View 的真平台属性（API 21+，setBackgroundTint），
+ * android:backgroundTint="#FF5722" 合法，不能误报成 app:（app: 只在 Material 控件的额外行为里用）。 */
 export const ANDROID_ONLY_ATTRS = new Set<string>([
+  "backgroundTint",
+  "backgroundTintMode",
   "columnCount",
   "rowCount",
   "alignmentMode",

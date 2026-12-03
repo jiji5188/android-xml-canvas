@@ -16,6 +16,7 @@ import { loadProjectJavaFiles } from "./java-files";
 import type { AiFileIo } from "./ai-tools";
 import { buildLexicon, mergeLexicon, resolveClassMethods, type Lexicon } from "./lexicon";
 import { loadSdkLexicon } from "./sdk-lexicon";
+import { primaryClassName } from "./java-typed-methods";
 
 export type Severity = "error" | "warn";
 
@@ -81,12 +82,6 @@ export interface ProjectLintOpts {
 }
 
 const LAYOUT_RE = /(^|\/)res\/layout[\w-]*\/[\w.-]+\.xml$/i;
-
-/** M528：当前文件的主类简名（class/object/interface/enum/record 的第一个），供 this./裸调用 归到它 */
-export function primaryClassName(src: string): string | undefined {
-  const m = /\b(?:class|object|interface|enum|record)\s+([A-Za-z_$][\w$]*)/.exec(src || "");
-  return m ? m[1] : undefined;
-}
 
 export function isLayoutRel(rel: string): boolean {
   return LAYOUT_RE.test(rel);

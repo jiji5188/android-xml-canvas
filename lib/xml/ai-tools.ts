@@ -11,6 +11,9 @@ import { hasAsyncIo, listDirQueued, readTextQueued } from "./native-async";
 import { isJavaLikePath, parseOutline } from "./java-outline";
 import { collectIds, clearIdCache, findUsages, formatUsages } from "./ai-usages";
 import { formatJavaLint, lintJava } from "./java-lint";
+import { loadSdkLexicon } from "./sdk-lexicon";
+import { resolveClassMethods } from "./lexicon";
+import { primaryClassName } from "./java-typed-methods";
 import { clearResIndex } from "./res-index";
 import { invalidateNativeProjectCache } from "./workspace";
 
@@ -350,7 +353,23 @@ export async function runTool(call: AiToolCall, io: AiFileIo): Promise<string> {
     if (!r.ok || typeof r.text !== "string") return `错误：${r.ok ? "读不到文件正文" : r.error}`;
     const isKotlin = /\.kts?$/i.test(path);
     const ids = isKotlin ? undefined : await collectIds(io);
-    const issues = lintJava(r.text, { isKotlin, ids: ids || undefined });
+    // M528b：按接收者类型判方法（SDK 词库有内置缓存，代价小）；查不到类型不猜，避免白名单误报
+    let methodResolver: ((t: string) => Set<string> | undefined) | undefined;
+    const sdkLex = await loadSdkLexicon();
+    if (sdkLex) {
+      const cache = new Map<string, Set<string>>();
+      methodResolver = (t: string) => {
+        if (cache.has(t)) return cache.get(t);
+        const set = sdkLex.classes.has(t) ? resolveClassMethods(sdkLex, t) : new Set<string>();
+        cache.set(t, set);
+        return set;
+      };
+    }
+    const issues = lintJava(r.text, {
+      isKotlin,
+      ids: ids || undefined,
+      ...(methodResolver ? { methodResolver, currentType: primaryClassName(r.text) } : {}),
+    });
     return formatJavaLint(issues, `${path} `);
   }
   // M68（C3）：资源引用 —— 改/改名之前先看会影响谁

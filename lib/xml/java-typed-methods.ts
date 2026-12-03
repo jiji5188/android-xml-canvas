@@ -168,3 +168,10 @@ function rawTypeName(raw: string): string | undefined {
   const seg = t.split(".").pop();
   return seg || undefined;
 }
+
+/** M528：当前文件的主类简名（class/object/interface/enum/record 的第一个），供 this./裸调用 归到它。
+ *  单文件检查（use-lints）和项目扫描（project-lint）都用它。 */
+export function primaryClassName(src: string): string | undefined {
+  const m = /\b(?:class|object|interface|enum|record)\s+([A-Za-z_$][\w$]*)/.exec(src || "");
+  return m ? m[1] : undefined;
+}

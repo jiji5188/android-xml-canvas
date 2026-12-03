@@ -24,6 +24,8 @@ import { t as tt } from "@/lib/i18n-src";
 import type { ResourceExtras } from "@/lib/xml/resdir";
 import type { ProjectFile } from "@/lib/xml/multi-file";
 import type { Lexicon } from "@/lib/xml/lexicon";
+import { resolveClassMethods } from "@/lib/xml/lexicon";
+import { primaryClassName } from "@/lib/xml/java-typed-methods";
 
 export interface LintsDeps {
   // E（编辑核心共享）
@@ -155,6 +157,22 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
     [xmlResEnv],
   );
 
+  /** M528b：按接收者类型判方法的 resolver —— 从合并词库（项目+SDK+三方，含继承链）解类型方法集。
+   *  词库版本（lexRev）变了才重建；类型查不到返回空集 → 检查器不猜（宁漏不误）。 */
+  const methodResolver = useMemo(() => {
+    const lex = D.lexRef?.current;
+    if (!lex || lex.classes.size === 0) return undefined;
+    const cache = new Map<string, Set<string>>();
+    return (t: string): Set<string> | undefined => {
+      if (cache.has(t)) return cache.get(t);
+      const known = lex.classes.has(t);
+      const set = known ? resolveClassMethods(lex, t) : new Set<string>();
+      cache.set(t, set);
+      return set;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [D.lexRev]);
+
   /** 代码视图的结构检查（带行号，标红用） */
   const lints = useMemo(() => {
     try {
@@ -185,6 +203,8 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
           sdkMethods: D.lexRef.current?.allMethodNames,
           // M352：项目词库里的类名（同包类/项目类）—— 用了但不 import 不该报「缺 import」/「未知符号」
           allowNames: (D.lexRef.current ? [...D.lexRef.current.classes.values()].map((c) => c.name) : []),
+          // M528b：单文件也走「按接收者类型判」——只有项目扫描走类型判定不够，编辑器即时检查要一致
+          ...(methodResolver ? { methodResolver, currentType: primaryClassName(lintSrc) } : {}),
         }).map((j: any) => ({
           line: j.line,
           level: j.sev,
@@ -197,9 +217,12 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
           // M207：带上机器可读 code，问题卡片能显示「为什么报 / 怎么改」
           code: j.code,
         }));
-        // M178：控件方法名拼写错误（setTxt → setText），只报编辑距离 1 的
-        for (const a of checkApiTypos(lintSrc)) {
-          out.push({ line: a.line, level: "warn", message: formatApiIssue(a), code: "method" });
+        // M178：控件方法名拼写错误（setTxt → setText）—— M528b：有 resolver 时 typed 检查已完整覆盖
+        // （词库含控件全量方法+继承，比这套硬编码白名单更准），再跑只会重复报/拿旧白名单误报，跳过
+        if (!methodResolver) {
+          for (const a of checkApiTypos(lintSrc)) {
+            out.push({ line: a.line, level: "warn", message: formatApiIssue(a), code: "method" });
+          }
         }
       } else if (D.codeOnly) {
         // M138：非布局文件走 lint-doc（结构 + 清单/values/drawable 等类型规则）

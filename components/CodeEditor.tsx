@@ -369,11 +369,11 @@ const cmTheme = EditorView.theme({
     color: "var(--axv-code-fg, var(--axv-on-surface))",
     // M442：纵向标记线尺寸基准（字宽/行高）—— widget 用 calc(列×chw)、高=行×lh
     "--axv-code-chw": "calc(var(--axv-code-font-size, 13px) * 0.6)",
-    "--axv-code-lh": "21px",
+    "--axv-code-lh": "calc(var(--axv-code-font-size, 13px) * 1.6154)",
   },
   ".cm-scroller": {
     fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
-    lineHeight: "21px",
+    lineHeight: "calc(var(--axv-code-font-size, 13px) * 1.6154)",
     overflow: "auto",
     fontVariantLigatures: "none",
     fontFeatureSettings: '"liga" 0, "calt" 0',
@@ -1302,6 +1302,9 @@ export function CodeEditor({
       startFont = curFont();
       // 两指太近不算搵合（避免误触）
       mode = startDist > 24 ? "undecided" : "none";
+      // M541: 2-finger touch must cancel default now, or the browser starts its own
+      // page pinch-zoom / 2-finger scroll first and swallows our gesture.
+      if (mode === "undecided" && e.cancelable) e.preventDefault();
     };
     const onMove = (e: TouchEvent) => {
       if (mode !== "undecided" && mode !== "zoom") return;

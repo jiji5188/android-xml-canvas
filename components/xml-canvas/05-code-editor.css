@@ -989,6 +989,12 @@
 }
 .axv-cm .cm-scroller {
   -webkit-overflow-scrolling: touch;
+  /* M541: block browser pinch-zoom on the editor; pan still allowed for native scroll */
+  touch-action: pan-x pan-y;
+}
+.axv-cm {
+  /* M541: same here, so page pinch-zoom never eats the editor's own pinch gesture */
+  touch-action: pan-x pan-y;
 }
 .axv-cm .cm-line {
   padding: 0 14px;

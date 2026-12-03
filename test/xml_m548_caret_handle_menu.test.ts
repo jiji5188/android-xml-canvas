@@ -5,9 +5,9 @@ import path from "node:path";
 const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
 
 describe("M548 无选中时光标手柄点击 → 通用菜单（粘贴/全选/查找）", () => {
-  it("caretHandleAt 判定：光标下方水滴带（x ±36，y bottom-6 ~ bottom+56）", () => {
+  it("caretHandleAt 判定：光标下方水滴带（M550 放宽到 x ±44，y bottom-10 ~ bottom+64）", () => {
     expect(SRC).toContain("const caretHandleAt = (view: EditorView, x: number, y: number): boolean =>");
-    expect(SRC).toContain("y >= c.bottom - 6 && y <= c.bottom + 56");
+    expect(SRC).toContain("y >= c.bottom - 10 && y <= c.bottom + 64");
   });
 
   it("mousedown：无选区且点光标手柄 → 通用菜单", () => {

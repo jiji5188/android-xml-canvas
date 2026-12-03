@@ -32,6 +32,7 @@ import org.json.JSONObject;
 import android.util.Base64;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.ActionMode;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
@@ -95,7 +96,7 @@ public class MainActivity extends Activity {
     private boolean backAsking;
     /** M32c：AI 专用 MessagePort（不依赖 JS 桥对象注册表，页面重载后重建） */
     private android.webkit.WebMessagePort aiPort;
-    /** M33：port 是否经过 JS 握手确认（未确认就用 evaluateJavascript，避免静默丢消息） */
+    /** M549：port 是否经过 JS 握手确认（未确认就用 evaluateJavascript，避免静默丢消息） */
     private volatile boolean aiPortOk = false;
     private FrameLayout root;
     private TextView diag;
@@ -535,6 +536,11 @@ public class MainActivity extends Activity {
 
     /** JS 桥：网页通过 window.AxvNative 调用 */
     public class Bridge {
+        /** M550：代码编辑器聚焦时把 WebView 原生选择工具栏压掉（否则左耳会弹系统的 粘贴/全选/网页搜索） */
+        @JavascriptInterface
+        public void setSelectionToolbarSuppressed(boolean on) {
+            suppressActionMode = on;
+        }
         /** M154：真机渲染——把编辑器里的 xml + 资源用设备上的 aapt2 现场编译成资源包，
          *  再交给 PreviewActivity 用 ResourcesLoader 挂载、LayoutInflater 真渲染。
          *  JS 侧通过 window.__axvRender(id, json) 拿结果（异步，不堵 JS 线程）。 */
@@ -4106,7 +4112,8 @@ public class MainActivity extends Activity {
                 float dx = ev.getRawX() - nTapDownX;
                 float dy = ev.getRawY() - nTapDownY;
                 float slop = ViewConfiguration.get(this).getScaledTouchSlop();
-                if (dur < 350 && dx * dx + dy * dy <= slop * slop) {
+                // M550：手柄很小，按住稍久/抖动常见 → 时长放宽到 800ms、位移放宽到 2×slop
+                if (dur < 800 && dx * dx + dy * dy <= (slop * 2) * (slop * 2)) {
                     try {
                         int[] loc = new int[2];
                         web.getLocationOnScreen(loc);
@@ -4122,11 +4129,29 @@ public class MainActivity extends Activity {
             } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
                 float dx = ev.getRawX() - nTapDownX;
                 float dy = ev.getRawY() - nTapDownY;
-                float slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                float slop = ViewConfiguration.get(this).getScaledTouchSlop() * 2;
                 if (dx * dx + dy * dy > slop * slop) nTapTracking = false;
             }
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    /** M550：抑制 WebView 原生文本选择工具栏（ActionMode，带「网页搜索」那套）——
+     *  编辑器自己弹菜单，两套工具栏同时出现就会「左耳弹系统菜单」这种怪象。
+     *  JS 在代码编辑器聚焦时打开（走 Bridge.setSelectionToolbarSuppressed），失焦关闭，
+     *  这样 App 里普通输入框的原生粘贴工具栏不受影响。 */
+    private volatile boolean suppressActionMode;
+
+    @Override
+    public ActionMode onWindowStartingActionMode(ActionMode.Callback callback) {
+        if (suppressActionMode) return null;
+        return super.onWindowStartingActionMode(callback);
+    }
+
+    @Override
+    public ActionMode onWindowStartingActionMode(ActionMode.Callback callback, int type) {
+        if (suppressActionMode) return null;
+        return super.onWindowStartingActionMode(callback, type);
     }
 
     @Override

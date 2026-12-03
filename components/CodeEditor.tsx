@@ -878,9 +878,9 @@ export function CodeEditor({
       const head = view.state.selection.main.head;
       const c = view.coordsAtPos(head);
       if (!c) return false;
-      const xl = c.left - 36;
-      const xr = Math.max(c.right, c.left) + 36;
-      return x >= xl && x <= xr && y >= c.bottom - 6 && y <= c.bottom + 56;
+      const xl = c.left - 44;
+      const xr = Math.max(c.right, c.left) + 44;
+      return x >= xl && x <= xr && y >= c.bottom - 10 && y <= c.bottom + 64;
     } catch {
       return false;
     }
@@ -1396,6 +1396,25 @@ export function CodeEditor({
     };
     openSelMenuRef.current = (p) => openCtxMenuAtSelection(p);
     openMenuRef.current = (p) => openCtxMenu(p.x, p.y);
+    // M550：编辑器聚焦时让壳把 WebView 原生选择工具栏（带「网页搜索」那套 ActionMode）压掉——
+    //  不压的话左耳 tap 会同时弹系统工具栏（粘贴/全选/搜索），跟我们自己的菜单打架
+    const bridgeEl = viewRef.current?.contentDOM ?? null;
+    const setNativeToolbarSuppressed = (on: boolean) => {
+      try {
+        const nat = (window as unknown as { AxvNative?: { setSelectionToolbarSuppressed?: (v: boolean) => void } })
+          .AxvNative;
+        nat?.setSelectionToolbarSuppressed?.(on);
+      } catch {
+        /* 浏览器/非壳环境没有这个桥 */
+      }
+    };
+    const onEditorFocus = () => setNativeToolbarSuppressed(true);
+    const onEditorBlur = () => setNativeToolbarSuppressed(false);
+    if (bridgeEl) {
+      bridgeEl.addEventListener("focus", onEditorFocus);
+      bridgeEl.addEventListener("blur", onEditorBlur);
+      if (document.activeElement === bridgeEl) setNativeToolbarSuppressed(true);
+    }
     // M549：壳层原生 tap 转发（光标/选区手柄是 Chromium 原生层，按在手柄上页面收不到触摸事件）
     // 壳 dispatchTouchEvent 识别单击后调 window.__axvNativeTap(cssX, cssY)；这里判手柄热区后弹对应菜单
     const w9 = window as unknown as { __axvNativeTap?: (x: number, y: number) => void };
@@ -1423,6 +1442,11 @@ export function CodeEditor({
       document.removeEventListener("selectionchange", onSelChange);
       const w10 = window as unknown as { __axvNativeTap?: (x: number, y: number) => void };
       delete w10.__axvNativeTap;
+      if (bridgeEl) {
+        bridgeEl.removeEventListener("focus", onEditorFocus);
+        bridgeEl.removeEventListener("blur", onEditorBlur);
+      }
+      setNativeToolbarSuppressed(false);
       openSelMenuRef.current = null;
       openMenuRef.current = null;
       clearWait();

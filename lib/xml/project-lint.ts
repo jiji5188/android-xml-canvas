@@ -14,6 +14,8 @@ import { checkXmlResRefs } from "./xml-res-check";
 import type { XmlResEnv } from "./xml-res-check";
 import { loadProjectJavaFiles } from "./java-files";
 import type { AiFileIo } from "./ai-tools";
+import { buildLexicon, mergeLexicon, resolveClassMethods, type Lexicon } from "./lexicon";
+import { loadSdkLexicon } from "./sdk-lexicon";
 
 export type Severity = "error" | "warn";
 
@@ -72,9 +74,19 @@ export interface ProjectLintOpts {
   onProgress?: (done: number, total: number | null) => void;
   /** 取消标志（轮询：返回 true 则停止） */
   shouldCancel?: () => boolean;
+  /** M528 测试注入：直接给 SDK 词库（跳过 loadSdkLexicon 的网络 fetch） */
+  injectSdkLex?: import("./lexicon").Lexicon;
+  /** M528 测试注入：直接给方法解析器（完全跳过词库构建，纯测试用） */
+  injectMethodResolver?: (t: string) => Set<string> | undefined;
 }
 
 const LAYOUT_RE = /(^|\/)res\/layout[\w-]*\/[\w.-]+\.xml$/i;
+
+/** M528：当前文件的主类简名（class/object/interface/enum/record 的第一个），供 this./裸调用 归到它 */
+export function primaryClassName(src: string): string | undefined {
+  const m = /\b(?:class|object|interface|enum|record)\s+([A-Za-z_$][\w$]*)/.exec(src || "");
+  return m ? m[1] : undefined;
+}
 
 export function isLayoutRel(rel: string): boolean {
   return LAYOUT_RE.test(rel);
@@ -142,6 +154,29 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
     for (const n of sy.methods) globalNames.add(n);
   }
 
+  // ---- M528：词库 = 项目类 + SDK 类（含继承链），方法检查按「接收者类型」判 ----
+  // ①项目词库：buildLexicon 解析所有 Java/Kotlin 的类/方法/字段（顺便生成候选词表，编辑器建议直接受益）
+  // ②SDK 词库：loadSdkLexicon（懒加载，sdk-api-index.json 含父类链 s 字段，resolveClassMethods 可跨到 SDK 祖先）
+  // ③合并 → methodResolver(type) = resolveClassMethods(merged, type)；类型查不到 = undefined（不报）
+  let methodResolver: ((t: string) => Set<string> | undefined) | undefined;
+  const projLex: Lexicon = buildLexicon(
+    javaFiles.map((f) => ({ rel: f.rel, text: f.text, lang: /\.kts?$/i.test(f.rel) ? "kotlin" as const : "java" as const })),
+  );
+  const sdkLex = opts.injectSdkLex ?? (await loadSdkLexicon());
+  if (opts.injectMethodResolver) {
+    methodResolver = opts.injectMethodResolver; // 纯测试：直接用注入的解析器
+  } else if (sdkLex || projLex.classes.size > 0) {
+    const merged = sdkLex ? mergeLexicon(projLex, sdkLex, "sdk") : projLex;
+    const cache = new Map<string, Set<string>>();
+    methodResolver = (t: string): Set<string> | undefined => {
+      if (cache.has(t)) return cache.get(t);
+      const c = merged.classes.get(t);
+      const set = c ? resolveClassMethods(merged, t) : new Set<string>();
+      cache.set(t, set);
+      return set;
+    };
+  }
+
   // ---- 跑检查（分批 idle + 进度 + 可取消）----
   const javaOpts: JavaLintOpts = {
     ...(opts.javaOpts ?? {}),
@@ -167,7 +202,11 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
     scannedFiles++;
     if (f.kind === "java") {
       const isKt = /\.kts?$/i.test(f.rel);
-      const j = lintJava(f.text, { ...javaOpts, isKotlin: isKt });
+      const j = lintJava(f.text, {
+        ...javaOpts,
+        isKotlin: isKt,
+        ...(methodResolver ? { methodResolver, currentType: primaryClassName(f.text) } : {}),
+      });
       for (const it of j) {
         if (it.sev === "error" || it.sev === "warn") {
           issues.push({ file: f.rel, line: it.line ?? 0, level: it.sev, message: it.msg, code: it.code });

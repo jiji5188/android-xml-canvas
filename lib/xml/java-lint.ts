@@ -13,6 +13,7 @@ export type JavaLintSeverity = "error" | "warn";
 
 import { TAG_TO_CLASS, isAssignableTo } from "./java-res-env";
 import { findMethodTypos } from "./java-methods";
+import { findMethodTyposTyped } from "./java-typed-methods";
 import { nearestName } from "./nearest-name";
 import { extractJavaSymbols, findUnknownSymbols } from "./java-symbols";
 import { findAssignMismatches } from "./java-assign";
@@ -75,6 +76,12 @@ export interface JavaLintOpts {
   knownMethods?: Iterable<string>;
   /** M454：SDK 真方法名（词库 allMethodNames）——真方法不报拼写错（getItemAtPosition 这类） */
   sdkMethods?: Iterable<string>;
+  /** M528：按「接收者类型」解析全量方法集（词库：项目类 + SDK 类，含继承链）。
+   *  传了就走类型判定（类型查不到/方法集空 → 不报）；不传回退旧的全局白名单行为。
+   *  返回 undefined = 该类型查不到（跳过）；返回 Set = 该类型可调用方法名（含继承）。 */
+  methodResolver?: (type: string) => Set<string> | undefined;
+  /** M528：当前文件主类简名（`this.` / 裸调用 归到它）；配合 methodResolver 用 */
+  currentType?: string;
   /** M477b：项目 res 全量索引是否就绪。false = 资源集合可能只是部分数据，
    *  R.id / R.<kind> / findViewById 类型检查全部跳过（宁漏报不误报）；缺省按就绪处理 */
   resKnown?: boolean;
@@ -605,17 +612,33 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
   }
 
   // 6) M178:方法名拼错(setTxt → setText)
+  //    M528：有 methodResolver 时走「按接收者类型判」——只在该类型方法集里查不到 + 有近似名才报，
+  //    类型解析不出来一律不报（不再靠全局白名单猜）；无 resolver 回退旧行为（单文件/无词库场景）。
   if (!opts.isKotlin) {
-    for (const t of findMethodTypos(masked.code, { declared: opts.knownMethods, sdkMethods: opts.sdkMethods })) {
-      issues.push({
-        line: t.line,
-        col: t.col,
-        len: t.name.length,
-        sev: "warn",
-        code: "method",
-        msg: `没有 ${t.name}() 这个方法,是不是想写 ${t.suggestion}()?`,
-        fix: { from: t.name, to: t.suggestion },
-      });
+    if (opts.methodResolver) {
+      for (const t of findMethodTyposTyped(masked.code, { resolveMethodsFor: opts.methodResolver, currentType: opts.currentType, isKotlin: !!opts.isKotlin })) {
+        issues.push({
+          line: t.line,
+          col: t.col,
+          len: t.name.length,
+          sev: "warn",
+          code: "method",
+          msg: `${t.type} 里没有 ${t.name}() 这个方法,是不是想写 ${t.suggestion}()?`,
+          fix: { from: t.name, to: t.suggestion },
+        });
+      }
+    } else {
+      for (const t of findMethodTypos(masked.code, { declared: opts.knownMethods, sdkMethods: opts.sdkMethods })) {
+        issues.push({
+          line: t.line,
+          col: t.col,
+          len: t.name.length,
+          sev: "warn",
+          code: "method",
+          msg: `没有 ${t.name}() 这个方法,是不是想写 ${t.suggestion}()?`,
+          fix: { from: t.name, to: t.suggestion },
+        });
+      }
     }
   }
 

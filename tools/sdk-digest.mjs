@@ -92,7 +92,18 @@ function main() {
           // 不再把方法并进同一个 simple-name 桶 → 避免补全里出现「别的包同名类的方法」。
           let e2 = byFqn.get(fqn);
           if (!e2)
-            byFqn.set(fqn, (e2 = { pkg, methods: new Set(), dm: new Set(), rets: new Map(), params: new Map(), d: false }));
+            byFqn.set(
+              fqn,
+              (e2 = {
+                pkg,
+                methods: new Set(),
+                dm: new Set(),
+                rets: new Map(),
+                params: new Map(),
+                d: false,
+                superFqn: info.super || "",
+              }),
+            );
           for (const m of info.methods) {
             e2.methods.add(m.name);
             if (m.isDeprecated) e2.dm.add(m.name);
@@ -113,9 +124,15 @@ function main() {
 
   // M451：同名跨包时，为每个 simple 选一个「首选 FQN」，只发该 FQN 的方法（不再并包）。
   // 选择规则：① android.* 优先；② 方法多的（更核心）；③ 同分按 fqn 字母序。
+  // M451：同名跨包时，为每个 simple 选一个「首选 FQN」，只发该 FQN 的方法（不再并包）。
+  // M528：①优先顶层类（无 $ 嵌套）；②java.util.regex.Pattern 这类 JDK 核心 > android.* 嵌套同名
+  //       → 先看嵌套惩罚，再 android.* 优先，再方法多，再字母序
   const pickFqn = (cand) => {
     const arr = [...cand];
     arr.sort((a, b) => {
+      const an = a.includes("$") ? 1 : 0;
+      const bn = b.includes("$") ? 1 : 0;
+      if (an !== bn) return an - bn;
       const ap = byFqn.get(a).pkg.startsWith("android.") ? 0 : 1;
       const bp = byFqn.get(b).pkg.startsWith("android.") ? 0 : 1;
       if (ap !== bp) return ap - bp;
@@ -131,11 +148,18 @@ function main() {
   for (const [simple, cand] of simpleToFqns.entries()) {
     const chosen = pickFqn(cand);
     const c = byFqn.get(chosen);
+    // M528：父类简名（android/view/View → View）；'' 或 Object 不存
+    let sSuper = "";
+    if (c.superFqn) {
+      const sp = c.superFqn.split("/").pop().split("$").pop();
+      if (sp && sp !== "Object") sSuper = sp;
+    }
     classOut[simple] = {
       pkg: c.pkg,
       fqn: chosen,
       d: c.d ? 1 : 0,
       m: [...c.methods].sort(),
+      ...(sSuper ? { s: sSuper } : {}),
       ...(c.rets.size ? { r: Object.fromEntries([...c.rets.entries()].sort((a, b) => a[0].localeCompare(b[0]))) } : {}),
       ...(c.params.size ? { p: Object.fromEntries([...c.params.entries()].sort((a, b) => a[0].localeCompare(b[0]))) } : {}),
       ...(c.dm.size ? { dm: [...c.dm].sort() } : {}),

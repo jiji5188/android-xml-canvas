@@ -15,12 +15,14 @@ function utf8At(buf, q) {
   return { s: buf.toString("utf8", q + 2, q + 2 + len), next: q + 2 + len };
 }
 
-/** 读常量池 → 返回 { utf8: Map(idx→string), end: 常量池结束偏移 } */
+/** 读常量池 → 返回 { utf8: Map(idx→string), classRefs: Map(cpIdx→utf8Idx), end: 常量池结束偏移 } */
 function readConstantPool(buf) {
   let q = 8;
   const cpCount = buf.readUInt16BE(q);
   q += 2;
   const utf8 = new Map();
+  // M528：Class 引用（tag 7）→ 指向 utf8 索引，用于解出父类名
+  const classRefs = new Map();
   let i = 1;
   while (i < cpCount) {
     const tag = buf.readUInt8(q);
@@ -34,7 +36,10 @@ function readConstantPool(buf) {
     } else if (tag === 5 || tag === 6) {
       q += 8;
       i++; // long/double 占两个常量池索引
-    } else if (tag === 7 || tag === 8 || tag === 16 || tag === 19 || tag === 20) {
+    } else if (tag === 7) {
+      classRefs.set(i, buf.readUInt16BE(q));
+      q += 2;
+    } else if (tag === 8 || tag === 16 || tag === 19 || tag === 20) {
       q += 2;
     } else if (tag === 15) {
       q += 3;
@@ -45,7 +50,7 @@ function readConstantPool(buf) {
     }
     i++;
   }
-  return { utf8, end: q };
+  return { utf8, classRefs, end: q };
 }
 
 /** 基本类型描述符 → Java 类型名 */
@@ -118,11 +123,18 @@ function skipAttributes(buf, r, count) {
  */
 export function parseClassInfo(buf) {
   if (!isClassFile(buf)) return null;
-  const { utf8, end } = readConstantPool(buf);
+  const { utf8, classRefs, end } = readConstantPool(buf);
   let r = end;
   const accessFlags = buf.readUInt16BE(r);
   const thisClassIdx = buf.readUInt16BE(r + 2);
   const superIdx = buf.readUInt16BE(r + 4);
+  // M528：解出父类内部名（android/content/Context）；superIdx==0 表示没有父类（直接是 Object）
+  const classInternal = (idx) => {
+    if (!idx) return "";
+    const uIdx = classRefs.get(idx);
+    return uIdx ? utf8.get(uIdx) || "" : "";
+  };
+  const superInternal = classInternal(superIdx);
   r += 6;
   const ifCount = buf.readUInt16BE(r);
   const interfaces = [];
@@ -184,10 +196,12 @@ export function parseClassInfo(buf) {
 
   // 类/父类名（this_class → Class 表项的 name_idx，这里简化：从 utf8 找不到 Class 表）
   // this/super 的 Class 表项没直接存名字，需要再查；这里只返回索引，类名用文件路径更省事
+  // M528：父类内部名（android/content/Context）；superInternal=='' 表示直接是 Object 或无父类
   return {
     accessFlags,
     thisClassIdx,
     superIdx,
+    super: superInternal,
     interfaces,
     methods,
     classDeprecated,

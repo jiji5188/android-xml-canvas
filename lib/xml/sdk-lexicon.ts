@@ -14,6 +14,8 @@ export interface SdkClassEntry {
   d?: 1;
   /** 方法名 */
   m: string[];
+  /** M528：父类简名（class 文件 superclass），沿它走方法继承链；没有父类/直接是 Object 时省略 */
+  s?: string;
   /** M452：方法名 → 返回类型简名（void 不存）。候选说明行展示「这个方法返回什么」 */
   r?: Record<string, string>;
   /** M453：方法名 → 参数类型串（无参 = ""）。候选主行展示 `name(参数)` */
@@ -41,7 +43,7 @@ export function sdkIndexToLexicon(idx: SdkIndex): Lexicon {
       name: simple,
       fqn: e.fqn,
       pkg: e.pkg || "",
-      parents: [],
+      parents: e.s ? [e.s] : [],
       interfaces: [],
       source: "sdk",
       isDeprecated: e.d === 1,

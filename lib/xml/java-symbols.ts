@@ -27,9 +27,24 @@ const JAVA_KEYWORDS = new Set(
     "enum extends final finally float for goto if implements import instanceof int interface long " +
     "native new package private protected public return short static strictfp super switch " +
     "synchronized this throw throws transient try void volatile while " +
+    // M526：Java 10+ 上下文关键字（var 当类型/修饰时不该被当未声明；record/sealed/yield 同理）
+    "var record sealed permits yield non-sealed " +
     // M205d：字面量不是标识符（之前报「用了 null/true/false 但没声明」）
     "null true false"
   ).split(/\s+/),
+);
+
+/** M526：Kotlin 关键字/软关键字——.kt 文件里这些不是未声明变量（for(x in ..) 的 in、when/is/as/object 等） */
+const KOTLIN_KEYWORDS = new Set(
+  (
+    "as break class continue do else false for fun if in interface is null object package return super this throw true try " +
+    "typealias typeof val var when while by catch constructor delegate dynamic field file finally get import init param " +
+    "property receiver set setparam where actual abstract annotation companion const crossinline data enum expect external " +
+    "final infix inline inner internal lateinit noinline open operator out override private protected public reified sealed " +
+    "suspend tailrec vararg it"
+  )
+    .split(/\s+/)
+    .filter(Boolean),
 );
 
 /** 类型名（含泛型/数组）—— 用来从声明里抠出"被声明的变量名" */
@@ -88,6 +103,15 @@ export function extractJavaSymbols(src: string, isKotlin = false): JavaSymbols {
     }
     // M207：Kotlin lambda 隐式参数 `it`（forEach { it } 最常见），否则必误报
     if (/\bit\b/.test(src)) declared.add("it");
+    // M526：Kotlin `for (x in list)` / `for ((a, b) in pairs)` 的循环变量
+    for (const m of src.matchAll(/\bfor\s*\(\s*\(?\s*([a-z_$]\w*)/g)) declared.add(m[1]);
+    // M526：Kotlin 解构声明 `val (a, b) = ...`
+    for (const m of src.matchAll(/\b(?:val|var)\s*\(([^)]*)\)/g)) {
+      for (const p of (m[1] || "").split(",")) {
+        const t = p.trim();
+        if (/^[a-z_$]\w*$/.test(t)) declared.add(t);
+      }
+    }
     // `{ x -> ... }` / `{ a, b -> ... }` 显式 lambda 参数
     for (const m of src.matchAll(/\{\s*([a-z_]\w*(?:\s*,\s*[a-z_]\w*)*)\s*->/g)) {
       for (const p of (m[1] || "").split(",")) {
@@ -221,6 +245,21 @@ export function extractJavaSymbols(src: string, isKotlin = false): JavaSymbols {
   // `this.xxx` / `super.xxx` 字段（补全 this 引用的字段名）
   for (const m of src.matchAll(/(?:this|super)\.([a-z_]\w*)/g)) declared.add(m[1]);
 
+  // 4f) M526：instanceof 模式变量 `x instanceof Foo f` → f（Java 16+）
+  for (const m of src.matchAll(/\binstanceof\s+[A-Z][\w.$]*(?:\s*<[^<>;(){}]*>)?(?:\s*\[\s*\])*\s+([a-z_$]\w*)/g)) {
+    declared.add(m[1]);
+  }
+
+  // 4g) M526：switch 模式变量 `case Foo f ->` / `case Foo f:`（Java 21 模式匹配）
+  for (const m of src.matchAll(/\bcase\s+[A-Z][\w.$<>,\[\]\s()]*?\s([a-z_$]\w*)\s*(?:->|:)/g)) {
+    declared.add(m[1]);
+  }
+
+  // 4h) M526：record 组件 `record Foo(String a, int b)` → a, b（构造器参数即是字段）
+  for (const m of src.matchAll(/\brecord\s+[A-Z]\w*\s*\(([^()]*)\)/g)) {
+    collectDeclaredFromParams(m[1] || "", declared);
+  }
+
   // 5) 把关键字排除掉（字段正则可能误抓 `int` 当变量名等）
   for (const k of JAVA_KEYWORDS) declared.delete(k);
 
@@ -293,7 +332,8 @@ export function findUnknownSymbols(
           !symbols.declared.has(name) &&
           !symbols.methods.has(name) &&
           !knownTypes.has(name) &&
-          !JAVA_KEYWORDS.has(name)
+          !JAVA_KEYWORDS.has(name) &&
+          !(isKotlin && KOTLIN_KEYWORDS.has(name))
         ) {
           out.push({ name, line: i + 1, col: ln.indexOf(name) + 1, len: name.length });
         }
@@ -324,6 +364,7 @@ export function findUnknownSymbols(
       if (symbols.methods.has(name)) continue;
       if (knownTypes.has(name)) continue;
       if (JAVA_KEYWORDS.has(name)) continue;
+      if (isKotlin && KOTLIN_KEYWORDS.has(name)) continue; // M526：Kotlin 关键字（in/is/as/when/object…）不是未声明变量
       // 跳过方法调用接收者：`name(` 或 `name.` 后面跟 ( / .
       const rest = ln.slice(afterIdx);
       if (/^\s*\(/.test(rest) || /^\s*\./.test(rest)) {

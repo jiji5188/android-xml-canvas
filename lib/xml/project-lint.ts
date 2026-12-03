@@ -7,6 +7,7 @@
 // 加一个「枚举全项目文件」的批次循环。纯逻辑层，Node 可单测（文件枚举用注入的 listFiles）。
 
 import { lintJava } from "./java-lint";
+import { extractJavaSymbols } from "./java-symbols";
 import type { JavaLintOpts } from "./java-lint";
 import { lintXml, type LintIssue } from "./lint";
 import { checkXmlResRefs } from "./xml-res-check";
@@ -131,12 +132,22 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
     }
   }
 
+  // ---- M526：全项目符号并集 ----
+  // 单文件 lint 只认本类声明 → 父类字段、同包类成员、其他文件声明的字段/方法大量误报「用了 X 但本类没声明」。
+  // 先把所有 Java 文件声明过的名字并起来嗂 allowNames，只报「全项目都没声明」的（真实拼错/垃圾代码）。
+  const globalNames = new Set<string>(opts.allowNames ? Array.from(opts.allowNames) : []);
+  for (const f of javaFiles) {
+    const sy = extractJavaSymbols(f.text, /\.kts?$/i.test(f.rel));
+    for (const n of sy.declared) globalNames.add(n);
+    for (const n of sy.methods) globalNames.add(n);
+  }
+
   // ---- 跑检查（分批 idle + 进度 + 可取消）----
   const javaOpts: JavaLintOpts = {
     ...(opts.javaOpts ?? {}),
     knownMethods: opts.knownMethods ?? opts.javaOpts?.knownMethods,
     sdkMethods: opts.sdkMethods ?? opts.javaOpts?.sdkMethods,
-    allowNames: opts.allowNames ?? opts.javaOpts?.allowNames,
+    allowNames: globalNames,
   };
 
   interface LintTarget {

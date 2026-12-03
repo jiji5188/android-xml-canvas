@@ -843,6 +843,26 @@ export function CodeEditor({
     return false;
   };
 
+  /** M546：APK 端长按会先弹输入法（视口缩小 → 选区手柄/菜单错位）→ 长按时屏蔽 IME，
+   *  短按（点击）时才放开让输入法弹出（用户定义：点击触发输入法，已显示则忽略）。 */
+  const kbBaseHRef = useRef(0);
+  const isKbOpen = useCallback((): boolean => {
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    const h = Math.round(vv ? vv.height : window.innerHeight);
+    if (h > kbBaseHRef.current) kbBaseHRef.current = h; // 键盘收起/首帧 → 更新基线
+    return kbBaseHRef.current - h > 120;
+  }, []);
+  const setImeOff = useCallback((off: boolean) => {
+    const el = viewRef.current?.contentDOM;
+    if (!el) return;
+    try {
+      if (off) el.setAttribute("inputmode", "none");
+      else el.removeAttribute("inputmode");
+    } catch {
+      /* 老 WebView 不支持就退化为原行为 */
+    }
+  }, []);
+
   const closeCtxMenu = useCallback(() => {
     setCtxMenu(null);
     setCtxDocShow(null);
@@ -1415,6 +1435,90 @@ export function CodeEditor({
       if (raf) cancelAnimationFrame(raf);
     };
   }, []);
+
+  /* ===== M546：输入法触发时机——长按不弹（不干扰选区），点击才弹（已显示则忽略） ===== */
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !coarsePointer) return;
+    const LONG_PRESS_MS = 380;
+    const MOVE_TOL = 12;
+    let startX = 0;
+    let startY = 0;
+    let startT = 0;
+    let lpFired = false;
+    let moved = false;
+    let lpTimer: number | null = null;
+    const clearLp = () => {
+      if (lpTimer !== null) {
+        window.clearTimeout(lpTimer);
+        lpTimer = null;
+      }
+    };
+    const onTs = (e: TouchEvent) => {
+      clearLp();
+      if (e.touches.length !== 1) {
+        // 多指（搵合/双指）与输入法无关
+        return;
+      }
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      startT = Date.now();
+      lpFired = false;
+      moved = false;
+      if (isKbOpen()) return; // 键盘已显示 → 不碰
+      setImeOff(true); // 先屏蔽 IME：接下来若是长按，输入法不会弹
+      lpTimer = window.setTimeout(() => {
+        lpTimer = null;
+        lpFired = true;
+      }, LONG_PRESS_MS);
+    };
+    const onTm = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (Math.hypot(t.clientX - startX, t.clientY - startY) > MOVE_TOL) {
+        moved = true;
+        clearLp();
+      }
+    };
+    const onTe = (e: TouchEvent) => {
+      const dur = Date.now() - startT;
+      clearLp();
+      // 长按 / 滚动 / 长拖 → 不是点击，不弹输入法
+      if (lpFired || moved || dur > LONG_PRESS_MS) return;
+      if (ctxMenuRef.current) return; // 点击弹出了菜单 → 不开键盘
+      const v = viewRef.current;
+      const pt = e.changedTouches[0];
+      if (v && pt) {
+        const r = resolveSelRangeRef.current?.(v);
+        if (r && pointHitsSelRef.current?.(v, pt.clientX, pt.clientY, r)) return; // 点选区内 → 走菜单
+      }
+      if (isKbOpen()) return; // 已显示 → 忽略
+      setImeOff(false);
+      // 已聚焦但要重新触发 IME → 先 blur 再 focus（同一 tick，选区仍在 CM 状态里）
+      if (v) {
+        if (document.activeElement === v.contentDOM) {
+          try {
+            v.contentDOM.blur();
+          } catch {
+            /* ignore */
+          }
+        }
+        v.focus();
+      }
+    };
+    host.addEventListener("touchstart", onTs, { passive: true });
+    host.addEventListener("touchmove", onTm, { passive: true });
+    host.addEventListener("touchend", onTe);
+    host.addEventListener("touchcancel", onTe);
+    return () => {
+      host.removeEventListener("touchstart", onTs);
+      host.removeEventListener("touchmove", onTm);
+      host.removeEventListener("touchend", onTe);
+      host.removeEventListener("touchcancel", onTe);
+      clearLp();
+    };
+  }, [coarsePointer, isKbOpen, setImeOff]);
 
   /* ===== M45:算候选 + 算光标坐标 → 定位弹窗 ===== */
   const refreshSuggest = useCallback(() => {

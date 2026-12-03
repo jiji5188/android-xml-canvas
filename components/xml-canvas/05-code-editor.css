@@ -37,30 +37,41 @@
 .axv-code-ctx {
   position: absolute;
   z-index: 40;
-  min-width: 172px;
-  max-width: 240px;
   background: var(--axv-surface, #fff);
   border: 1px solid var(--axv-outline);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
-  padding: 4px;
+  padding: 4px 6px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: stretch;
   gap: 2px;
+  max-width: calc(100vw - 24px);
 }
 .axv-code-ctx-item {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 2px;
+  min-width: 44px;
+  flex: 0 0 auto;
+  padding: 5px 4px;
   border: 0;
   background: transparent;
   color: var(--axv-on-surface);
-  font-size: 12.5px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: 9px;
   cursor: pointer;
-  text-align: left;
   white-space: nowrap;
+}
+.axv-code-ctx-item .msr {
+  font-size: 18px;
+  line-height: 1;
+}
+.axv-code-ctx-item .axv-ctx-cap {
+  font-size: 10px;
+  line-height: 1.1;
+  color: var(--axv-on-surface-variant, #666);
 }
 .axv-code-ctx-item:active {
   background: color-mix(in srgb, var(--axv-primary) 14%, transparent);

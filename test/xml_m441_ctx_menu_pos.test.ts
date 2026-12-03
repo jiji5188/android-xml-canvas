@@ -17,7 +17,7 @@ describe("M441 placeCtxMenu", () => {
 
   it("上方放不下 → 放当前行下方", () => {
     const r = placeCtxMenu({ top: 20, bottom: 42 }, menuH, H);
-    // 上方 20-6-4=10 < menuH(183) → 下方
+    // 上方 20-6-4=10 < menuH(54) → 下方
     expect(r.side).toBe("below");
     expect(r.top).toBe(42 + 6);
     // 不盖当前行
@@ -48,8 +48,9 @@ describe("M441 placeCtxMenu", () => {
     }
   });
 
-  it("estimateCtxMenuHeight：行数 × 35 + 8，最低 1 行", () => {
-    expect(estimateCtxMenuHeight(5)).toBe(5 * 35 + 8);
-    expect(estimateCtxMenuHeight(0)).toBe(35 + 8);
+  it("M536：一行横排图标，高度固定 54，不随项数变", () => {
+    expect(estimateCtxMenuHeight(5)).toBe(54);
+    expect(estimateCtxMenuHeight(1)).toBe(54);
+    expect(estimateCtxMenuHeight(0)).toBe(54);
   });
 });

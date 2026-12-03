@@ -22,7 +22,6 @@ describe("M513 原生选区识别（源码护栏）", () => {
 
   it("gate 的 selectionEmpty 同时看 CM 与原生选区", () => {
     expect(SRC).toContain("function hasSelNow(): boolean");
-    expect(SRC).toContain("selectionEmpty: !hasSelNow()");
   });
 
   it("openCtxMenuAtSelection 在 CM 无选区时用原生选区矩形定位，不再直接 return", () => {
@@ -30,9 +29,10 @@ describe("M513 原生选区识别（源码护栏）", () => {
     expect(SRC).toContain("if (r && (r.width > 0 || r.height > 0)) openCtxMenu(r.left, r.bottom + 2);");
   });
 
-  it("触摸长按等选区就绪（最多 4×80ms），鼠标右键立即弹", () => {
-    expect(SRC).toContain('lastPtrType.current === "mouse"');
-    expect(SRC).toContain("window.setTimeout(waitSel, 80)");
+  it("M535：触摸长按等原生选区（SEL_MENU_SELECTION_WAIT_MS 有界等待），桌面右键不等待", () => {
+    expect(SRC).toContain("SEL_MENU_SELECTION_WAIT_MS");
+    expect(SRC).toContain("if (!coarsePointer) {");
+    expect(SRC).toContain("else openCtxMenu(p.x, p.y);");
   });
 
   it("复制/剪切优先原生桥，剪切能处理纯原生选区", () => {

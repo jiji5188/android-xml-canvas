@@ -17,7 +17,7 @@ import { symbolDoc } from "@/lib/xml/java-doc";
 import { readClipboardNative, copyTextNative } from "@/lib/xml/native-save";
 import { matchHexColorText, findHexColorInText } from "@/lib/xml/color-sel";
 import { ColorPicker } from "./ColorPicker";
-import { SEL_MENU_AFTER_UP_MS, SEL_MENU_SETTLE_MS, SEL_MENU_LONGPRESS_FALLBACK_MS, shouldOpenSelMenu, shouldHideMenuOnSelChange } from "@/lib/xml/code-sel-menu";
+import { SEL_MENU_SELECTION_WAIT_MS, shouldHideMenuOnSelChange, isPosInSelection } from "@/lib/xml/code-sel-menu";
 import { codeHint } from "@/lib/xml/diag-hints";
 import { useOutsidePointerdown } from "./use-outside-pointerdown";
 import { Compartment, EditorState, Prec, Range, RangeSet, SelectionRange, StateEffect, StateField } from "@codemirror/state";
@@ -755,15 +755,12 @@ export function CodeEditor({
   const [ctxDocShow, setCtxDocShow] = useState<{ title: string; body: string } | null>(null);
   /** M512：颜色选择器（选中文本是 hex 颜色时，长按菜单里出现；确认后原位替换选区） */
   const [colorPickerSel, setColorPickerSel] = useState<{ value: string; from: number; to: number } | null>(null);
-  /** M470：长按菜单改「选完文本松手才弹」——按住状态 / 选区稳定性计时 / 程序改选区抑制 三个 ref */
-  const selPointerDown = useRef(false);
-  const selMenuTimer = useRef<number | null>(null);
+  /** M535：程序自己改选区（全选/粘贴）时抑制一次 selectionchange（不弹菜单） */
   const selMenuSuppressed = useRef(false);
-  /** M511：长按（contextmenu）后等松手才弹——若一直收不到 pointerup 的兜底计时 + 「已挂起」标记 */
-  const longPressPending = useRef(false);
-  /** M513：最近一次指针类型（mouse=桌面右键立即弹；touch=等原生选区就绪） */
-  const lastPtrType = useRef<string>("");
-  const longPressFallbackTimer = useRef<number | null>(null);
+  /** M535：触摸设备才有「点选区弹菜单」与「长按等原生选区」（按能力判断，不猜手势类型） */
+  const coarsePointer = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
+  /** M535：点选区弹菜单（domEventHandlers 只建一次，走 ref 拿最新实现） */
+  const openSelMenuRef = useRef<((p: { x: number; y: number }) => void) | null>(null);
   /** M471：粘贴失败提示（拿不到剪贴板内容时，不静默） */
   const [pasteNote, setPasteNote] = useState<string | null>(null);
   const pasteNoteTimer = useRef<number | null>(null);
@@ -780,6 +777,21 @@ export function CodeEditor({
   }, []);
   /** M437：菜单面板 DOM，用于判断点击是否在面板外（点外面要关掉菜单） */
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  /** M535：CM 无选区时取「原生选区」在文档里的范围（安卓长按），换算失败返回 null */
+  const visibleNativeSelRange = (view: EditorView): { from: number; to: number } | null => {
+    const g = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!g || g.rangeCount === 0 || g.isCollapsed) return null;
+    const r = g.getRangeAt(0);
+    if (!view.dom.contains(r.commonAncestorContainer)) return null;
+    try {
+      const from = view.posAtDOM(r.startContainer, r.startOffset);
+      const to = view.posAtDOM(r.endContainer, r.endOffset);
+      if (from >= 0 && to >= 0 && from !== to) return { from, to };
+    } catch {
+      /* 选区边界超出编辑器范围 */
+    }
+    return null;
+  };
 
   const closeCtxMenu = useCallback(() => {
     setCtxMenu(null);
@@ -1066,7 +1078,9 @@ export function CodeEditor({
       }
       // 转相对 .axv-code-body 坐标
       const br = body.getBoundingClientRect();
-      const x = Math.max(4, Math.min(clientX - br.left, br.width - 176));
+      // M536：菜单改一行横排图标 → 宽度随项数（每项 ~48px + 容器 padding 12）
+      const menuW = 12 + items.length * 48;
+      const x = Math.max(4, Math.min(clientX - br.left, br.width - menuW));
       // M441：菜单整体避开「当前行」——按当前行的视觉矩形，放到行上方或行下方，
       //   顶部/底部空间不够时才镀回可视区内（允许压边，但不再盖住光标那一行）
       let lineTop = clientY - br.top;
@@ -1091,12 +1105,9 @@ export function CodeEditor({
     [selectionText, cursorToken, ctxCopy, ctxCut, ctxPaste, ctxSelectAll, ctxFind, value, langRef, tt],
   );
 
-  /* M470：长按菜单改为「用户选完文本、松开后才弹」（旧 M404 是 pointerdown 后 450ms 就弹，
-   * 正拖选时菜单已经盖住正文 → 用户要求改）。
-   *   ① 按下不弹；抬起时若已有选区 → 弹（位置取选区末端那一行）
-   *   ② 拖选择手柄（pointerup 不一定落在编辑器上）用 document 的 selectionchange 兜底：
-   *      选区停止变化 SEL_MENU_SETTLE_MS 后才弹
-   *   ③ 右键（桌面）仍直接弹；④ 无选区一律不弹（判定见 lib/xml/code-sel-menu.ts） */
+  /* M535：在「选区末端一行」弹菜单（选区在 CM 或原生选区；定位逻辑不变）。
+   * 触发入口已收敛为两个：点选区内的文字（触摸）/ 右键与长按（contextmenu）——
+   * 不再有任何「选完自动弹」，见 lib/xml/code-sel-menu.ts */
   const openCtxMenuAtSelection = useCallback(
     (fallback?: { x: number; y: number }) => {
       const v = viewRef.current;
@@ -1116,182 +1127,100 @@ export function CodeEditor({
         else if (fallback) openCtxMenu(fallback.x, fallback.y);
         return;
       }
-      // 完全无选区：只有桌面右键（直接 openCtxMenu）会走到这里，保持通用菜单（粘贴/全选/查找）
+      // 完全无选区（桌面右键空白处）→ 保持通用菜单（粘贴/全选/查找）
       if (fallback) openCtxMenu(fallback.x, fallback.y);
     },
     [openCtxMenu, nativeSelection],
   );
 
+  /* M535：菜单触发只认「选区」这一真相源（lib/xml/code-sel-menu.ts）。
+   * 删掉 M470/M511/M513 的 pointerdown/up 状态机、800ms 兜底与三种延迟——
+   * 它们都是选区状态的代理，会在拖手柄 / 拖出编辑器松手 / 个别 WebView 收不到 pointerup 时误判。
+   * 现在：
+   *   ① selectionchange：选区清空 → 关菜单；选区在「长按等待」期间出现 → 立刻弹；
+   *   ② contextmenu（桌面右键/安卓长按）：有选区立刻弹；无选区且触摸设备 → 等
+   *      SEL_MENU_SELECTION_WAIT_MS 让原生选区就绪，到时还空就给通用菜单（粘贴/全选/查找）。
+   *   ③ 点选区内的文字（触摸设备）→ 弹（在 EditorView.domEventHandlers 的 mousedown 里做）。 */
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const clearTimer = () => {
-      if (selMenuTimer.current !== null) {
-        window.clearTimeout(selMenuTimer.current);
-        selMenuTimer.current = null;
+    /** M535：长按（contextmenu）发出但选区还没就绪时挂起，等 selectionchange 补弹 */
+    let pendingCtx: { x: number; y: number } | null = null;
+    let waitTimer: number | null = null;
+    const clearWait = () => {
+      pendingCtx = null;
+      if (waitTimer !== null) {
+        window.clearTimeout(waitTimer);
+        waitTimer = null;
       }
     };
-    const gate = (suppressed = false): boolean =>
-      shouldOpenSelMenu({
-        selectionEmpty: !hasSelNow(),
-        pointerDown: selPointerDown.current,
-        menuOpen: ctxMenuRef.current !== null,
-        suppressed,
-      });
     /** M513：有没有选区要同时看 CM 与原生选区（Android 长按只有后者） */
     function hasSelNow(): boolean {
       const v = viewRef.current;
       if (v && !v.state.selection.main.empty) return true;
       return !!nativeSelection().text;
     }
-    const onDown = (e: PointerEvent) => {
-      lastPtrType.current = e.pointerType || "";
-      selPointerDown.current = true;
-      clearTimer();
-    };
-    const clearLp = () => {
-      longPressPending.current = false;
-      if (longPressFallbackTimer.current !== null) {
-        window.clearTimeout(longPressFallbackTimer.current);
-        longPressFallbackTimer.current = null;
-      }
-    };
-    const onUp = (e: PointerEvent) => {
-      selPointerDown.current = false;
-      clearTimer();
-      // M511：长按挂起过（contextmenu 已发）→ 松手这一刻才真正弹菜单；同时清掉兜底计时
-      const wasPending = longPressPending.current;
-      clearLp();
-      if (!gate()) return;
-      // 等选区在 DOM 里落定再量坐标（否则 coordsAtPos 可能还是旧的一帧）
-      window.setTimeout(() => {
-        if (selPointerDown.current || !gate()) return;
-        openCtxMenuAtSelection({ x: e.clientX, y: e.clientY });
-      }, SEL_MENU_AFTER_UP_MS);
-    };
-    const onCancel = () => {
-      selPointerDown.current = false;
-      clearTimer();
-      clearLp();
-    };
-    /* 拖选时手指可能在编辑器外抬起/开始 → host 上收不到事件，「按住」状态会卡住，
-     * 用 window 兜底重置（只重置不弹，避免点工具栏时误弹） */
-    const outOfHost = (t: EventTarget | null): boolean => {
-      const n = t as Node | null;
-      return !n || !host.contains(n);
-    };
-    const onWinDown = (e: PointerEvent) => {
-      if (!outOfHost(e.target)) return;
-      lastPtrType.current = e.pointerType || "";
-      selPointerDown.current = false;
-      clearTimer();
-    };
-    const onWinUp = (e: PointerEvent) => {
-      if (!selPointerDown.current || !outOfHost(e.target)) return;
-      selPointerDown.current = false;
-      clearTimer();
-      // M511：若长按挂起过且松手发生在编辑器外（拖手柄），也要在这弹
-      if (longPressPending.current) {
-        clearLp();
-        if (!gate()) return;
-        window.setTimeout(() => {
-          if (selPointerDown.current || !gate()) return;
-          openCtxMenuAtSelection({ x: e.clientX, y: e.clientY });
-        }, SEL_MENU_AFTER_UP_MS);
-      }
-    };
-    /* M511：长按（contextmenu）——不立即弹（否则拖选时菜单盖住正文）。
-     * M513：Android 长按产生的是原生选区，常比 contextmenu 晚一两帧 → 触摸时最多等 ~320ms 让选区就绪；
-     * 桌面右键（鼠标）仍立即弹。收不到 pointerup 的个别 WebView 用 800ms 兜底。 */
-    const armLpFallback = (x: number, y: number) => {
-      if (longPressFallbackTimer.current !== null) window.clearTimeout(longPressFallbackTimer.current);
-      longPressFallbackTimer.current = window.setTimeout(() => {
-        longPressFallbackTimer.current = null;
-        longPressPending.current = false;
-        selPointerDown.current = false;
-        if (!gate()) return;
-        openCtxMenuAtSelection({ x, y });
-      }, SEL_MENU_LONGPRESS_FALLBACK_MS);
-    };
-    const onCtx = (e: MouseEvent) => {
-      e.preventDefault();
-      const x = e.clientX;
-      const y = e.clientY;
-      const settle = () => {
-        if (!hasSelNow()) {
-          // 确实没选区（长按空白处）→ 松手状态下直接给通用菜单（粘贴/全选/查找）
-          if (!selPointerDown.current) openCtxMenu(x, y);
-          return;
-        }
-        if (selPointerDown.current) {
-          longPressPending.current = true;
-          armLpFallback(x, y);
-          return;
-        }
-        openCtxMenuAtSelection({ x, y });
-      };
-      if (lastPtrType.current === "mouse") {
-        settle();
-        return;
-      }
-      let left = 4;
-      const waitSel = () => {
-        if (hasSelNow() || left-- <= 0) {
-          settle();
-          return;
-        }
-        window.setTimeout(waitSel, 80);
-      };
-      waitSel();
-    };
-    // 选区变化兜底：拖选择手柄/双击选词时，pointerup 不一定落在编辑器上
     const onSelChange = () => {
       if (selMenuSuppressed.current) {
         selMenuSuppressed.current = false;
         return;
       }
-      if (selPointerDown.current) return; // 还在按着，绝不弹
       const s = window.getSelection();
       if (!s || s.rangeCount === 0 || s.isCollapsed) {
-        clearTimer();
+        // 选区清空（点空白/移动光标）→ 收起菜单，长按挂起一并作废
+        clearWait();
+        if (ctxMenuRef.current) closeCtxMenuRef.current();
         return;
       }
       const node = s.getRangeAt(0).commonAncestorContainer;
       const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
       if (!el || !host.contains(el)) return; // 选区在别处，不管
-      // M511：菜单已开着时，拖动选择手柄/光标移动中先隐藏，松手（选区不再变）后再弹
-      // M512b：hideMenu 后 DOM 还没移除，gate 里 menuOpen 仍为 true 会误拦 → 本次跳过这层检查
-      const hidMenu = shouldHideMenuOnSelChange({ menuOpen: ctxMenuRef.current !== null, suppressed: false });
-      if (hidMenu) closeCtxMenuRef.current();
-      if (!gate() && !hidMenu) return;
-      clearTimer();
-      selMenuTimer.current = window.setTimeout(() => {
-        selMenuTimer.current = null;
-        if (!gate()) return;
-        openCtxMenuAtSelection();
-      }, SEL_MENU_SETTLE_MS);
+      // 选区变了 → 已打开的菜单先隐藏（拖手柄/改选区时别挡视线）
+      if (shouldHideMenuOnSelChange({ menuOpen: ctxMenuRef.current !== null, suppressed: false })) {
+        closeCtxMenuRef.current();
+      }
+      // 长按时选区晚到 → 此刻补弹（选区一出现就弹，不再等稳定）
+      if (pendingCtx) {
+        const p = pendingCtx;
+        clearWait();
+        openCtxMenuAtSelection({ x: p.x, y: p.y });
+      }
     };
-    host.addEventListener("pointerdown", onDown);
-    host.addEventListener("pointerup", onUp);
-    host.addEventListener("pointercancel", onCancel);
+    const onCtx = (e: MouseEvent) => {
+      e.preventDefault();
+      const x = e.clientX;
+      const y = e.clientY;
+      if (hasSelNow()) {
+        openCtxMenuAtSelection({ x, y });
+        return;
+      }
+      // 桌面右键且无选区 → 通用菜单（粘贴/全选/查找），不等待
+      if (!coarsePointer) {
+        openCtxMenu(x, y);
+        return;
+      }
+      // 触摸长按：原生选区可能晚一两帧 → 挂起等一次 selectionchange，超时再给通用菜单
+      clearWait();
+      pendingCtx = { x, y };
+      waitTimer = window.setTimeout(() => {
+        waitTimer = null;
+        const p = pendingCtx;
+        pendingCtx = null;
+        if (!p) return;
+        if (hasSelNow()) openCtxMenuAtSelection({ x: p.x, y: p.y });
+        else openCtxMenu(p.x, p.y);
+      }, SEL_MENU_SELECTION_WAIT_MS);
+    };
+    openSelMenuRef.current = (p) => openCtxMenuAtSelection(p);
     host.addEventListener("contextmenu", onCtx);
     document.addEventListener("selectionchange", onSelChange);
-    window.addEventListener("pointerdown", onWinDown, true);
-    window.addEventListener("pointerup", onWinUp, true);
-    window.addEventListener("pointercancel", onWinUp, true);
     return () => {
-      host.removeEventListener("pointerdown", onDown);
-      host.removeEventListener("pointerup", onUp);
-      host.removeEventListener("pointercancel", onCancel);
       host.removeEventListener("contextmenu", onCtx);
       document.removeEventListener("selectionchange", onSelChange);
-      window.removeEventListener("pointerdown", onWinDown, true);
-      window.removeEventListener("pointerup", onWinUp, true);
-      window.removeEventListener("pointercancel", onWinUp, true);
-      clearTimer();
-      clearLp();
+      openSelMenuRef.current = null;
+      clearWait();
     };
-  }, [openCtxMenu, openCtxMenuAtSelection, nativeSelection]);
+  }, [openCtxMenu, openCtxMenuAtSelection, nativeSelection, coarsePointer]);
 
   /* M442：双指撒合缩放代码编辑框（只缩放编辑器内文字 fontSize，不影响页面框架）
    * 监听 .axv-cm 上的 pointer 事件：两指按下记录起点距离 + 当前字号，移动时按比例算新字号，
@@ -1749,6 +1678,23 @@ export function CodeEditor({
             if (Date.now() - lastAcceptRef.current < 350) {
               e.preventDefault();
               return true;
+            }
+            // M535：触摸设备点「已选中的文字」→ 弹菜单（选区是 CM 的或原生选区；点选区内是显式动作，
+            // 不是自动弹——平时选完不弹，只有用户再点一次选区才弹）
+            if (coarsePointer && e.button === 0 && !e.ctrlKey && !e.metaKey && openSelMenuRef.current) {
+              const cmSel = view.state.selection.main;
+              const range = !cmSel.empty
+                ? { from: cmSel.from, to: cmSel.to }
+                : visibleNativeSelRange(view);
+              if (range) {
+                const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+                if (isPosInSelection(pos, range.from, range.to)) {
+                  e.preventDefault();
+                  view.focus();
+                  openSelMenuRef.current({ x: e.clientX, y: e.clientY });
+                  return true;
+                }
+              }
             }
             if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return false;
             const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -2208,10 +2154,11 @@ export function CodeEditor({
                 className="axv-code-ctx-item"
                 role="menuitem"
                 aria-label={it.label}
+                title={it.label}
                 onClick={() => it.run()}
               >
-                <span className="msr" aria-hidden="true" style={{ fontSize: 17 }}>{it.icon}</span>
-                {it.label}
+                <span className="msr" aria-hidden="true" style={{ fontSize: 18 }}>{it.icon}</span>
+                <span className="axv-ctx-cap">{it.label}</span>
               </button>
             ))}
           </div>

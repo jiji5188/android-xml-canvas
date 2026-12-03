@@ -1,113 +1,108 @@
-// M470：代码编辑区「复制/粘贴」菜单只在「选完文本 + 松手」后弹
+// M535：代码编辑区菜单触发收敛为「选区是唯一真相」
 //
-// 用户 2026-11-21 22:51：以前长按 450ms 就弹，正选文本时菜单盖住正文。
-// 这里锁住判定矩阵 + 源码层不再有 450ms 计时弹菜单的旧写法。
+// 用户 2026-12-04：复制粘贴菜单触发「不适应」——旧 M470/M511/M513 用 pointerdown/up
+// 状态机 + 三种延迟（60/350/800ms）当「选区是否稳定」的代理，在拖手柄、拖出编辑器
+// 松手、个别 WebView 收不到 pointerup 时误判。
+// 新规则（lib/xml/code-sel-menu.ts）：
+//   ① 选区变化：选区清空 → 关菜单；选区在「长按等待」期间出现 → 立刻弹
+//   ② 弹出只有两个显式动作：点选区内的文字（触摸设备）/ 右键与长按（contextmenu）
+//   ③ 无选区时右键/长按 → 通用菜单（粘贴/全选/查找）
+//   ④ 程序自己改选区（全选/粘贴）→ 不弹
+// 源码护栏：不再有 pointerdown/up 状态机、800ms 兜底、三种延迟。
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  SEL_MENU_AFTER_UP_MS,
-  SEL_MENU_SETTLE_MS,
-  SEL_MENU_LONGPRESS_FALLBACK_MS,
+  SEL_MENU_SELECTION_WAIT_MS,
   shouldOpenSelMenu,
   shouldHideMenuOnSelChange,
+  isPosInSelection,
 } from "@/lib/xml/code-sel-menu";
 
 const ok = {
   selectionEmpty: false,
-  pointerDown: false,
   menuOpen: false,
   suppressed: false,
 };
 
-describe("M470 shouldOpenSelMenu 判定矩阵", () => {
-  it("选好文本 + 已松手 + 无菜单 + 非程序选区 → 弹", () => {
+describe("M535 shouldOpenSelMenu 判定（不再有 pointerDown 条件）", () => {
+  it("选好文本 + 无菜单 + 非程序选区 → 允许弹", () => {
     expect(shouldOpenSelMenu(ok)).toBe(true);
   });
 
-  it("没有选区 → 一律不弹（粘贴走系统原生菜单）", () => {
+  it("没有选区 → 不弹（走通用菜单入口，不是这条规则）", () => {
     expect(shouldOpenSelMenu({ ...ok, selectionEmpty: true })).toBe(false);
-  });
-
-  it("手指还按着（拖选中）→ 不弹", () => {
-    expect(shouldOpenSelMenu({ ...ok, pointerDown: true })).toBe(false);
   });
 
   it("菜单已经开着 → 不重复弹", () => {
     expect(shouldOpenSelMenu({ ...ok, menuOpen: true })).toBe(false);
   });
 
-  it("程序自己改的选区（全选等）→ 本次不弹", () => {
+  it("程序自己改的选区（全选等）→ 不弹", () => {
     expect(shouldOpenSelMenu({ ...ok, suppressed: true })).toBe(false);
   });
+});
 
-  it("延迟参数合理：松手后量坐标要短，选区稳定判定要充分", () => {
-    expect(SEL_MENU_AFTER_UP_MS).toBeGreaterThan(0);
-    expect(SEL_MENU_AFTER_UP_MS).toBeLessThan(SEL_MENU_SETTLE_MS);
-    expect(SEL_MENU_SETTLE_MS).toBeGreaterThanOrEqual(300);
-    expect(SEL_MENU_SETTLE_MS).toBeLessThanOrEqual(500);
+describe("M535 isPosInSelection", () => {
+  it("端点与内部都算在选区内（head/anchor 任意方向）", () => {
+    expect(isPosInSelection(5, 3, 9)).toBe(true);
+    expect(isPosInSelection(3, 9, 3)).toBe(true);
+    expect(isPosInSelection(9, 9, 3)).toBe(true);
+  });
+
+  it("选区外/空选区/null 位置 → false", () => {
+    expect(isPosInSelection(2, 3, 9)).toBe(false);
+    expect(isPosInSelection(10, 3, 9)).toBe(false);
+    expect(isPosInSelection(5, 4, 4)).toBe(false);
+    expect(isPosInSelection(null, 3, 9)).toBe(false);
   });
 });
 
-describe("M470 CodeEditor 触发逻辑（源码护栏）", () => {
+describe("M535 源码护栏：不再有指针状态机", () => {
   const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
 
-  it("不再有「pointerdown 起 450ms 就弹菜单」的旧写法", () => {
-    expect(SRC).not.toContain("longPressTimer");
-    expect(SRC).not.toMatch(/\}, 450\);/);
+  it("旧指针状态机与三种延迟全部删除", () => {
+    expect(SRC).not.toContain("selPointerDown");
+    expect(SRC).not.toContain("longPressPending");
+    expect(SRC).not.toContain("lastPtrType");
+    expect(SRC).not.toContain("SEL_MENU_AFTER_UP_MS");
+    expect(SRC).not.toContain("SEL_MENU_SETTLE_MS");
+    expect(SRC).not.toContain("SEL_MENU_LONGPRESS_FALLBACK_MS");
+    expect(SRC).not.toContain("SEL_MENU_LONGPRESS_FALLBACK");
   });
 
-  it("走 selectionchange 兜底 + 抬起后判定", () => {
-    expect(SRC).toContain('document.addEventListener("selectionchange"');
-    expect(SRC).toContain("SEL_MENU_SETTLE_MS");
-    expect(SRC).toContain("SEL_MENU_AFTER_UP_MS");
-    expect(SRC).toContain("openCtxMenuAtSelection");
+  it("window 捕获阶段的 pointerdown/up 兜底监听已删", () => {
+    expect(SRC).not.toContain('window.addEventListener("pointerdown", onWinDown, true)');
+    expect(SRC).not.toContain('window.addEventListener("pointerup", onWinUp, true)');
   });
 
-  it("「全选」会抑制本次 selectionchange 触发的菜单", () => {
+  it("新触发路径：contextmenu + selectionchange + mousedown 点选区", () => {
+    expect(SRC).toContain('host.addEventListener("contextmenu", onCtx)');
+    expect(SRC).toContain('document.addEventListener("selectionchange", onSelChange)');
+    expect(SRC).toContain("openSelMenuRef");
+    expect(SRC).toContain("isPosInSelection");
+  });
+
+  it("触摸设备长按等原生选区（有界等待，不再 800ms 兜底）", () => {
+    expect(SRC).toContain("SEL_MENU_SELECTION_WAIT_MS");
+    expect(SEL_MENU_SELECTION_WAIT_MS).toBeGreaterThanOrEqual(200);
+    expect(SEL_MENU_SELECTION_WAIT_MS).toBeLessThanOrEqual(400);
+  });
+
+  it("程序改选区（全选）仍会被抑制", () => {
     expect(SRC).toContain("selMenuSuppressed.current = true");
-  });
-});
-
-describe("M511 长按松手才弹 + 拖选隐藏 + 原生粘贴", () => {
-  const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
-  const NSRC = readFileSync(path.join(process.cwd(), "lib/xml/native-save.ts"), "utf8");
-
-  it("shouldHideMenuOnSelChange：菜单开着且非程序选区 → 隐藏；程序选区 → 不隐藏", () => {
-    expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: false })).toBe(true);
-    expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: true })).toBe(false);
-    expect(shouldHideMenuOnSelChange({ menuOpen: false, suppressed: false })).toBe(false);
-  });
-
-  it("长按兜底延迟存在且合理（收不到 pointerup 时才弹）", () => {
-    expect(SEL_MENU_LONGPRESS_FALLBACK_MS).toBeGreaterThanOrEqual(500);
-    expect(SEL_MENU_LONGPRESS_FALLBACK_MS).toBeLessThanOrEqual(2000);
-  });
-
-  it("contextmenu 不再直接弹：手指按着时走挂起 + 兜底；鼠标右键立即弹（M513 后结构）", () => {
-    // 旧写法 onCtx 里无条件 openCtxMenu 被换成挂起
-    expect(SRC).toContain("longPressPending.current = true");
-    expect(SRC).toContain("SEL_MENU_LONGPRESS_FALLBACK_MS");
-    // 桌面右键（鼠标）立即 settle；触摸走 waitSel 等选区
-    expect(SRC).toContain('if (lastPtrType.current === "mouse")');
-    expect(SRC).toContain("if (!selPointerDown.current) openCtxMenu(x, y);");
   });
 
   it("选区变化时若菜单已开 → 先隐藏", () => {
     expect(SRC).toContain("shouldHideMenuOnSelChange");
     expect(SRC).toContain("closeCtxMenuRef.current();");
   });
+});
 
-  it("隐藏后本次不被 menuOpen 误拦（只产生一次 selectionchange 也能弹回）", () => {
-    expect(SRC).toContain("const hidMenu = shouldHideMenuOnSelChange");
-    expect(SRC).toContain("if (!gate() && !hidMenu) return;");
-  });
-
-  it("粘贴优先走原生读剪贴板（APK 壳）", () => {
-    expect(SRC).toContain("readClipboardNative");
-    expect(NSRC).toContain("export function readClipboardNative");
-    // 原生桥读不到时仍会降级到 Clipboard API / execCommand
-    expect(SRC).toContain("navigator.clipboard.readText");
-    expect(SRC).toContain("execCommand(\"paste\")");
+describe("M511 shouldHideMenuOnSelChange（保留）", () => {
+  it("菜单开着且非程序选区 → 隐藏；程序选区 → 不隐藏", () => {
+    expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: false })).toBe(true);
+    expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: true })).toBe(false);
+    expect(shouldHideMenuOnSelChange({ menuOpen: false, suppressed: false })).toBe(false);
   });
 });

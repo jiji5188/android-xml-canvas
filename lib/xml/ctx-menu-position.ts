@@ -19,12 +19,12 @@ export interface CtxMenuPlacement {
   side: "above" | "below";
 }
 
-/** 估算菜单高度：容器 padding 上下 4+4，每项 padding 8+8 + 行高 ~19 ≈ 35，项间 gap 2 */
-export const CTX_ITEM_H = 35;
-export const CTX_PAD_Y = 8;
+/** 估算菜单高度：M536 起菜单是一行横排图标（固定 ~54px，不随项数变高，只变宽） */
+export const CTX_ROW_H = 54;
+export const CTX_PAD_Y = 0;
 
-export function estimateCtxMenuHeight(itemCount: number): number {
-  return Math.max(CTX_ITEM_H, itemCount * CTX_ITEM_H) + CTX_PAD_Y;
+export function estimateCtxMenuHeight(_itemCount: number): number {
+  return CTX_ROW_H;
 }
 
 function clamp(v: number, lo: number, hi: number): number {

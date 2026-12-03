@@ -461,6 +461,22 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
 
   // 3b) M177:R.string / R.layout / R.drawable / R.color / R.dimen / R.mipmap / R.style 是否真存在
   const RES_KINDS = ["layout", "string", "drawable", "color", "dimen", "mipmap", "style"] as const;
+  // M527：androidx / Material 组件库自带的资源名（编译期合并进 App R，但不在项目 res/ 里）——
+  // 命中这些名字的 R.xxx 引用不算「项目里没有」，避免 Material/AppCompat 常用资源误报。
+  const LIBRARY_RES_SKIP = new Set([
+    "chip_text", "chip_background", "chip_helper_text", "chip_stroke", "chip_cornerRadius",
+    "material_on_primary", "material_on_background", "material_on_surface", "material_on_primary_surface",
+    "colorPrimary", "colorPrimaryDark", "colorAccent", "colorOnPrimary", "colorOnPrimaryDark",
+    "colorSecondary", "colorOnSecondary", "colorError", "colorOnError", "colorBackground", "colorOnBackground",
+    "colorSurface", "colorOnSurface", "colorOnSurfaceVariant", "colorSurfaceVariant", "colorOutline", "colorOnPrimarySurface",
+    "mtrl_text_default", "mtrl_on_primary_text", "mtrl_on_primary_text_dark", "mtrl_on_primary_text_light",
+    "mtrl_on_surface_text", "mtrl_on_surface_text_light", "mtrl_btn_bg_color_selector", "mtrl_btn_stroke_color_selector",
+    "design_fab_shadow_start_color", "design_fab_shadow_end_color", "design_appbar_shadow_color", "design_bottom_sheet_background",
+    "abc_search_url", "abc_input_method_selector", "abc_searchview_text_edit", "abc_tab_text_color",
+    "abc_vector_test", "abc_ic_clear", "abc_ic_go", "abc_ic_arrow_dropoff", "abc_ic_search_api",
+    "abc_list_divider", "abc_text_cursor_blink", "abc_textfield_activated_activated",
+    "androidx_cardview", "design_snackbar_background_color", "design_snackbar_text_color",
+  ]);
   const RES_LABEL: Record<string, string> = {
     layout: "布局",
     string: "字符串",
@@ -480,6 +496,7 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
     for (const m of masked.code.matchAll(new RegExp(`\\bR\\s*\\.\\s*${kind}\\s*\\.\\s*([A-Za-z_]\\w*)`, "g"))) {
       const name = m[1];
       if (set.has(name) || seen.has(name)) continue;
+      if (LIBRARY_RES_SKIP.has(name)) { seen.add(name); continue; } // M527：组件库自带资源，不算项目缺失
       // M208c：R 前面带限定符（android.R.drawable / 某类名.R.drawable）就不是项目资源，别误报
       const at = m.index || 0;
       const before = masked.code.slice(Math.max(0, at - 40), at);
@@ -566,8 +583,14 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
       if (!/@Override\b/.test(lines[i])) continue;
       let j = i + 1;
       while (j < lines.length && (!lines[j].trim() || lines[j].trim().startsWith("@"))) j++;
-      const next = lines[j] || "";
-      if (!/\(/.test(next) && !/\b(class|interface|enum)\b/.test(next)) {
+      // M527：签名可能跨行（`public void foo(int a,` 下一行才有 `)`，或修饰词拆行）——向后多看 3 行找 `(`/类关键字
+      let ok = false;
+      for (let k = 0; k < 4 && j + k < lines.length; k++) {
+        const L = lines[j + k];
+        if (/[()]/.test(L) || /\b(class|interface|enum)\b/.test(L)) { ok = true; break; }
+        if (L.trim() && !L.trim().startsWith("@")) break; // 撞到实非注解/空的内容行 → 停
+      }
+      if (!ok) {
         const at = lines[i].indexOf("@Override");
         issues.push({
           line: i + 1,

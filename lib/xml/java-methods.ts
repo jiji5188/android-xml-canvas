@@ -154,8 +154,16 @@ export const KNOWN_METHODS: string[] = [
   "addTab", "removeTab", "getTabAt", "setTabSelected", "setSelected", "registerOnPageChangeCallback",
   "unregisterOnPageChangeCallback", "setUserInputEnabled", "isUserInputEnabled", "getRecyclerView",
   "getRecycledViewPool", "getLayoutManager", "getSelectedItemAtPosition", "isCheckedItemPosition",
+  // M527：高频真实 API 缺失（之前缺 getColor/getTime/exit/removeIf/getParent/compile/matcher 等，
+  // 被 findMethodTypos 当拼写错建议 getColors/getType/edit/getPaint/compare/matches）——真 API，补齐不再误报。
+  // 注意：不往这表塞 totalMemory/toArray/to* 等宽泛条目——它们会把类候选（如 TextView）挤出 24 条上限（M441 回归）
+  "getColor", "getColorStateList", "getColorForTheme", "getDefaultColor", "getColors",
+  "getTime", "setTime", "getUptime", "getElapsedRealtime", "exit", "halt", "gc",
+  "removeIf", "merge", "compute", "computeIfPresent", "forEach",
+  "getParent", "getParentContext", "addView", "removeView", "removeViewAt", "indexOfChild", "isAttachedToWindow",
+  "compile", "matcher", "split", "find", "lookup", "canonicalPath",
+  // M527 保留：原数组尾部条目（误删补回）
   "getCheckedItemPosition", "getCheckedItemPositions", "getPrimaryItemId", "getItemViewType", "getItemViewTypeCount",
-  // 开关 / 进度 / 评分
   "getSecondaryProgress", "getMaxProgress", "getRating", "getStars", "getNumberStars", "getIsIndicator",
   "isIndeterminate", "getIndeterminateDrawable", "getIndeterminateDuration", "getIndeterminateTintMode",
   "getProgressTint", "getProgressTintMode", "getSecondaryProgressTint", "getVertical", "isVertical",

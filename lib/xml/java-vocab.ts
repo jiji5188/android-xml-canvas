@@ -568,6 +568,36 @@ export function fieldTypeOf(type: string, field: string): string | undefined {
   return JAVA_TYPE_FIELDS[type]?.[field];
 }
 
+/** M522：类的内部类（嵌套类 / 嵌套接口）简单名表 —— 外层类型 → 内部类名。
+ *  让 `DownloadManager.` 能补出 Query、`SharedPreferences.` 能补出 Editor、`View.` 能补出 OnClickListener 等。
+ *  只收高频、确定正确的名字；宁缺毋滥（错了比缺了更伤）。 */
+export const JAVA_NESTED_CLASSES: Record<string, string[]> = {
+  DownloadManager: ["Query"],
+  SharedPreferences: ["Editor", "OnSharedPreferenceChangeListener"],
+  Handler: ["Callback"],
+  View: ["OnClickListener", "OnLongClickListener", "OnTouchListener", "OnFocusChangeListener", "OnKeyListener", "MeasureSpec", "LayoutParams"],
+  ViewGroup: ["LayoutParams", "OnHierarchyChangeListener"],
+  RecyclerView: ["Adapter", "ViewHolder", "LayoutManager", "ItemDecoration", "OnScrollListener", "ItemAnimator"],
+  ListView: ["OnItemClickListener", "OnItemLongClickListener"],
+  AdapterView: ["OnItemClickListener", "OnItemLongClickListener"],
+  AlertDialog: ["Builder"],
+  DialogInterface: ["OnClickListener", "OnCancelListener", "OnDismissListener", "OnMultiChoiceClickListener"],
+  Thread: ["UncaughtExceptionHandler"],
+  Map: ["Entry"],
+  GestureDetector: ["OnGestureListener", "SimpleOnGestureListener", "OnDoubleTapListener"],
+  ViewPager: ["OnPageChangeListener"],
+  ViewPager2: ["OnPageChangeCallback"],
+  TabLayout: ["OnTabSelectedListener"],
+  Toolbar: ["OnMenuItemClickListener"],
+  MediaStore: ["Images", "Video", "Audio", "MediaColumns"],
+  Build: ["VERSION"],
+};
+
+/** M522：某类型的内部类名列表 */
+export function nestedClassesForType(type: string): string[] {
+  return JAVA_NESTED_CLASSES[type] ?? [];
+}
+
 /** M520：链式 receiver 解析 —— `System.out` → 外层类型 System 的字段 out 声明类型 PrintStream。
  *  只处理恰好两段（Type.member）且都全是大写开头的链；更深/带括号的链不做（避免误判）。 */
 export function chainFieldReceiverType(receiver: string): string | null {
@@ -961,6 +991,12 @@ export function computeJavaSuggest(
       const t = tierOf(f);
       if (t >= 0) items.push({ text: f, kind: "const", mod: "public static final · " + (fieldTypeOf(receiverType, f) || "?"), tier: t });
     }
+    // M522：内部类（DownloadManager.Query / View.OnClickListener 等）也进成员列表
+    for (const nc of nestedClassesForType(receiverType)) {
+      const t = tierOf(nc);
+      if (t >= 0 && !items.some((x) => x.text === nc))
+        items.push({ text: nc, kind: "class", mod: "内部类 · " + receiverType + "." + nc, tier: t });
+    }
     // 项目词库里该类的方法（继承/接口）也并进来，排在 JDK 表后面
     for (const m of resolveTypeMethodsFromLex(lex, receiverType)) {
       const t = tierOf(m.name);
@@ -1035,6 +1071,9 @@ export function computeJavaSuggest(
         // M520：该类型的公开字段也进池（System.out 这种点号链访问）
         for (const f of fieldsForType(receiverType))
           pool.unshift({ text: f, kind: "const", mod: "public static final · " + (fieldTypeOf(receiverType, f) || "?") });
+        // M522：该类型的内部类也进池（DownloadManager.Query 这种）
+        for (const nc of [...nestedClassesForType(receiverType)].reverse())
+          pool.unshift({ text: nc, kind: "class", fqn: receiverType + "." + nc });
         pool.unshift({ text: receiverType, kind: "class", fqn: JAVA_IMPORTS[receiverType] ?? lex.classes.get(receiverType)?.fqn });
       }
       // JDK 类型 + 关键字兜底（词库没覆盖的基础类型）
@@ -1065,6 +1104,9 @@ export function computeJavaSuggest(
         // M520：该类型的公开字段（无词库分支也上）
         for (const f of fieldsForType(receiverType))
           pool.unshift({ text: f, kind: "const", mod: "public static final · " + (fieldTypeOf(receiverType, f) || "?") });
+        // M522：该类型的内部类（无词库分支也上）
+        for (const nc of [...nestedClassesForType(receiverType)].reverse())
+          pool.unshift({ text: nc, kind: "class", fqn: receiverType + "." + nc });
         pool.unshift({ text: receiverType, kind: "class", fqn: JAVA_IMPORTS[receiverType] });
       }
     }

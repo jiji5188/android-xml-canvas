@@ -117,6 +117,9 @@ export function findCaseMismatches(
     for (const m of ln.matchAll(/\.\s*([A-Za-z_]\w*)\s*\(/g)) {
       const name = m[1];
       if (name.length < 3) continue;
+      // M522：大写开头的是类型/内部类（`new DownloadManager.Query()`），不是方法名——
+      //   Java 方法名一律小写开头（camelCase），`.Upper(` 只会是嵌套类构造，当方法大小写误报会误伤合法代码。
+      if (!/^[a-z]/.test(name)) continue;
       if (declaredSet.has(name)) continue;
       if (METHOD_SET.has(name)) continue; // 正确写法
       const low = name.toLowerCase();

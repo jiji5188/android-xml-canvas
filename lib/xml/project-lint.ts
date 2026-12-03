@@ -253,26 +253,35 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
     sdkMethods: opts.sdkMethods ?? opts.javaOpts?.sdkMethods,
     allowNames: globalNames,
   };
-  // M533：并入自扫资源（union，宁全勿缺）
+    // M534：单文件检查口径对齐 —— UI 侧传入的 resEnv/javaOpts.res 可能被 loadProjectResIndex 的 limit(320)/MAX_READS 截断，
+  // 自扫表是项目全量：union 后「不存在」检查才有意义；没自扫到 → 维持传入（resKnown 由调用方控制）。
+  const selfLayoutNames = layouts.map((f) => f.rel.slice(f.rel.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
+  // 自扫表是项目全量：union 后「不存在」检查才有意义；没自扫到 → 维持传入（resKnown 由调用方控制）。
   if (selfIds.size || selfMenuIds.size) {
     javaOpts.ids = uniqStr([...(javaOpts.ids ?? []), ...selfIds, ...selfMenuIds]);
   }
-  const selfLayoutNames = layouts.map((f) => f.rel.slice(f.rel.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
   if (selfScanOk) {
     javaOpts.idTag = { ...selfIdTag, ...(javaOpts.idTag ?? {}) };
+    const layoutNamesAll = uniqStr([...(javaOpts.res?.layout ?? []), ...selfLayoutNames]);
+    const drawablesAll = uniqStr([...(javaOpts.res?.drawable ?? []), ...selfDrawables]);
+    const mipmapsAll = uniqStr([...(javaOpts.res?.mipmap ?? []), ...selfMipmaps]);
+    const stringsAll = uniqStr([...(javaOpts.res?.string ?? []), ...(selfValues.string ? [...selfValues.string] : [])]);
+    const colorsAll = uniqStr([...(javaOpts.res?.color ?? []), ...(selfValues.color ? [...selfValues.color] : [])]);
+    const dimensAll = uniqStr([...(javaOpts.res?.dimen ?? []), ...(selfValues.dimen ? [...selfValues.dimen] : [])]);
+    const stylesAll = uniqStr([...(javaOpts.res?.style ?? []), ...(selfValues.style ? [...selfValues.style] : [])]);
     javaOpts.res = {
-      layout: uniqStr([...(javaOpts.res?.layout ?? []), ...selfLayoutNames]),
-      string: uniqStr([...(javaOpts.res?.string ?? []), ...(selfValues.string ? [...selfValues.string] : [])]),
-      drawable: uniqStr([...(javaOpts.res?.drawable ?? []), ...selfDrawables]),
-      color: uniqStr([...(javaOpts.res?.color ?? []), ...(selfValues.color ? [...selfValues.color] : [])]),
-      dimen: uniqStr([...(javaOpts.res?.dimen ?? []), ...(selfValues.dimen ? [...selfValues.dimen] : [])]),
-      mipmap: uniqStr([...(javaOpts.res?.mipmap ?? []), ...selfMipmaps]),
-      style: uniqStr([...(javaOpts.res?.style ?? []), ...(selfValues.style ? [...selfValues.style] : [])]),
+      layout: layoutNamesAll,
+      string: stringsAll,
+      drawable: drawablesAll,
+      color: colorsAll,
+      dimen: dimensAll,
+      mipmap: mipmapsAll,
+      style: stylesAll,
     };
     // 自扫未触读上限 = 表完整 → 可跑「不存在」检查；触上限 = 可能缺 → 跳过（宁漏不误）
     javaOpts.resKnown = !selfCapHit;
   }
-  // 布局 XML 资源引用检查：自扫完整时用合并后的全量表，否则用调用方传入的
+  // 布局 XML 资源引用检查：与 Java 侧同一张合并表（单文件 / 项目检查口径一致）
   const mergedResEnv: XmlResEnv = selfScanOk && !selfCapHit
     ? {
         layout: uniqStr([...(opts.resEnv?.layout ?? []), ...selfLayoutNames]),

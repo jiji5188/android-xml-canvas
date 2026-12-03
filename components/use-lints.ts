@@ -102,6 +102,7 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [D.parsedXml]);
 
+
   /** M177：把工程里的布局/values/图片汇总成资源清单，供 Java 代码检查 */
   const javaResEnv = useMemo(() => {
     const layouts: Record<string, string> = { ...(D.resExtras?.layouts ?? {}) };
@@ -111,13 +112,13 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
       ...(D.resExtras?.vectorNames ?? []),
       ...Object.keys(D.generatedDrawables ?? {}),
     ];
-    // M179：示例项目/资源片段的 values 也参与渲染，检查时同源带上，否则 string/color 引用查不到真名
-    const valuesText = [D.resExtras?.valuesXml ?? "", D.sampleValues].filter((x) => x.trim()).join("\n");
     return collectResEnv({
       layouts,
       currentLayoutXml: D.docKind === "layout" ? D.xml : null,
-      valuesFiles: valuesText.trim() ? { "values.xml": valuesText } : undefined,
-      drawables,
+      // M179：示例项目/资源片段的 values 也参与渲染，检查时同源带上，否则 string/color 引用查不到真名
+      valuesFiles: [D.resExtras?.valuesXml ?? "", D.sampleValues].filter((x) => x.trim()).length
+        ? { "values.xml": [D.resExtras?.valuesXml ?? "", D.sampleValues].filter((x) => x.trim()).join("\n") }
+        : undefined,
       // M256：全项目（含 menu/navigation）扫到的 @+id 并入，防 R.id.nav_home 误报
       extraIds: D.resExtras?.ids,
     });

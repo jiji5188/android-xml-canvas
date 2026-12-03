@@ -292,14 +292,21 @@ export async function loadProjectResIndex(
   }
 
   const drawableDirs = dirs.filter((d) => /^(drawable|mipmap)/.test(d));  const images: string[] = [];
+  // M534：drawable/mipmap 的 .xml（selector/shape/vector）用独立预算。
+  // 以前共用 items.length>=limit（320）——values+layout+menu 先把它填满 →
+  // drawable XML 整批跳过 → R.drawable/@drawable 成批误报（用户 274 条的根因）。
+  // 目录型资源（layout/menu 等不用读内容的）不计入，只给真正读文本的 XML 记账。
+  let drawableXmlRead = 0;
+  const MAX_DRAWABLE_XML = 800;
   for (const d of drawableDirs) {
     for (const rel of await listDir(io, resRel, d)) {
       if (!/\.xml$/i.test(rel)) {
         if (IMG_EXT.test(rel)) images.push(rel);
         continue;
       }
-      if (seen.has(rel) || items.length >= limit) continue;
+      if (seen.has(rel) || drawableXmlRead >= MAX_DRAWABLE_XML || reads >= MAX_READS) continue;
       reads++;
+      drawableXmlRead++;
       const text = await readText(io, resRel, rel);
       if (text != null) {
         seen.add(rel);

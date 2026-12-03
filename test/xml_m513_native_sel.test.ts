@@ -15,9 +15,9 @@ describe("M513 原生选区识别（源码护栏）", () => {
     expect(SRC).toContain("host.contains(el)");
   });
 
-  it("selectionText 在 CM 无选区时退回原生选区", () => {
+  it("selectionText 在 CM 无选区时退回原生选区，再退选区记录（M545）", () => {
     expect(SRC).toContain("if (!sel.empty) return v.state.sliceDoc(sel.from, sel.head);");
-    expect(SRC).toContain("return nativeSelection().text;");
+    expect(SRC).toContain("return lastSelRangeRef.current?.text || \"\";");
   });
 
   it("gate 的 selectionEmpty 同时看 CM 与原生选区", () => {

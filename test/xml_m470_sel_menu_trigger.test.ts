@@ -117,6 +117,28 @@ describe("M540 拖动选择手柄后的选区记忆", () => {
   });
 });
 
+describe("M545 选区记录生命周期（用户定义）", () => {
+  const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
+
+  it("记录带文本（复制/剪切在原生选区被清后仍可用）", () => {
+    expect(SRC).toContain("text: u.state.sliceDoc(m.from, m.to)");
+    expect(SRC).toContain("return lastSelRangeRef.current?.text || \"\";");
+  });
+
+  it("点/长按选区外 → 清除记录", () => {
+    const clears = SRC.split("lastSelRangeRef.current = null;").length - 1;
+    expect(clears).toBeGreaterThanOrEqual(3); // docChanged + mousedown 外 + onCtx 外
+  });
+
+  it("剪切在 CM/原生都空时按记录位置删", () => {
+    expect(SRC).toContain("v.dispatch({ changes: { from: mem.from, to: mem.to } });");
+  });
+
+  it("解析不再按 60s 过期（只靠点选区外清除）", () => {
+    expect(SRC).not.toContain("Date.now() - mem.at < 60000");
+  });
+});
+
 describe("M543 左耳/右耳手柄热区", () => {
   const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
 

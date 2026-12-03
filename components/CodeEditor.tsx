@@ -781,9 +781,9 @@ export function CodeEditor({
   const ctxMenuOpenedAt = useRef(0);
   /** M538：菜单弹出时拍的选区快照（安卓长按后 WebView 可能把原生选区清掉，复制/剪切靠它保底） */
   const ctxSelTextRef = useRef("");
-  /** M540：最后一次有效的选中范围（文档位置）——拖动选择手柄（左/右耳）时 CM 不知道选区，
-   *  而 WebView 可能在拖完把原生选区重置为 collapsed；点按判断时用这条记忆保底（文档一变就作废） */
-  const lastSelRangeRef = useRef<{ from: number; to: number; at: number } | null>(null);
+  /** M540/M545：选区记录（用户定义的行为：长按有选中→记录起止；拖手柄→实时更新；点选区外→清除）
+   *  text 也一并记录，菜单动作（复制/剪切）在 WebView 把原生选区重置后仍能拿到原文 */
+  const lastSelRangeRef = useRef<{ from: number; to: number; text: string } | null>(null);
   /** M542：统一解析「当前选区」（CM → 原生 → 记忆）——长按/点按判断都走它 */
   const resolveSelRangeRef = useRef<((view: EditorView) => { from: number; to: number } | null) | null>(null);
   /** M543：点/长按是否落在「这段选区」上——含两端手柄热区。
@@ -810,14 +810,14 @@ export function CodeEditor({
     }
     return null;
   };
-  // M542：统一解析当前选区（CM → 原生 → 记忆，记忆 60s 内有效）——长按/点按共用
+  // M542/M545：统一解析当前选区（CM → 原生 → 选区记录）——记录的清除时机是「点选区外」，不按时间过期
   resolveSelRangeRef.current = (view) => {
     const cmSel = view.state.selection.main;
     if (!cmSel.empty) return { from: cmSel.from, to: cmSel.to };
     const nv = visibleNativeSelRange(view);
     if (nv) return nv;
     const mem = lastSelRangeRef.current;
-    if (mem && Date.now() - mem.at < 60000 && mem.to <= view.state.doc.length) {
+    if (mem && mem.to <= view.state.doc.length && mem.from < mem.to) {
       return { from: mem.from, to: mem.to };
     }
     return null;
@@ -883,15 +883,17 @@ export function CodeEditor({
     return { text: s.toString(), rect: range.getBoundingClientRect() };
   }, []);
 
-  /** 当前选区文本（长按时捕获，避免菜单打开后选区变化） */
+  /** 当前选区文本（长按时捕获，避免菜单打开后选区变化）
+   *  M545：CM/原生都拿不到时退到「选区记录」里的文本（拖手柄后 WebView 重置选区也能复制/剪切） */
   const selectionText = useCallback((): string => {
     const v = viewRef.current;
     if (v) {
       const sel = v.state.selection.main;
       if (!sel.empty) return v.state.sliceDoc(sel.from, sel.head);
     }
-    // M513：CM 无选区时退到原生选区（Android 长按就是这条路径）
-    return nativeSelection().text;
+    const native = nativeSelection().text;
+    if (native) return native;
+    return lastSelRangeRef.current?.text || "";
   }, [nativeSelection]);
 
   /** 光标下的 token（无选区时查文档项用）：取光标所在行当前列起的单词 */
@@ -947,16 +949,28 @@ export function CodeEditor({
       v.dispatch({ changes: { from: sel.from, to: sel.head } });
     } else {
       // M513：只有原生选区（Android 长按）→ 用 posAtDOM 换算成文档位置再删
+      let deleted = false;
       try {
         const s = window.getSelection();
         if (s && s.rangeCount) {
           const r = s.getRangeAt(0);
           const from = v.posAtDOM(r.startContainer, r.startOffset);
           const to = v.posAtDOM(r.endContainer, r.endOffset);
-          if (from < to) v.dispatch({ changes: { from, to } });
+          if (from < to) {
+            v.dispatch({ changes: { from, to } });
+            deleted = true;
+          }
         }
       } catch {
         /* 换算失败只复制不删 */
+      }
+      // M545：CM/原生都没有 → 用选区记录删（WebView 把原生选区重置后，按记录的位置删）
+      if (!deleted) {
+        const mem = lastSelRangeRef.current;
+        if (mem && mem.from < mem.to && mem.to <= v.state.doc.length) {
+          v.dispatch({ changes: { from: mem.from, to: mem.to } });
+          lastSelRangeRef.current = null;
+        }
       }
     }
     closeCtxMenu();
@@ -1254,7 +1268,11 @@ export function CodeEditor({
           const f0 = v0.posAtDOM(r0.startContainer, r0.startOffset);
           const t0 = v0.posAtDOM(r0.endContainer, r0.endOffset);
           if (f0 !== t0) {
-            lastSelRangeRef.current = { from: Math.min(f0, t0), to: Math.max(f0, t0), at: Date.now() };
+            lastSelRangeRef.current = {
+              from: Math.min(f0, t0),
+              to: Math.max(f0, t0),
+              text: v0.state.sliceDoc(Math.min(f0, t0), Math.max(f0, t0)),
+            };
           }
         } catch {
           /* 选区边界落在编辑器外，忽略 */
@@ -1283,6 +1301,8 @@ export function CodeEditor({
         openCtxMenuAtSelection({ x, y });
         return;
       }
+      // M545：长按在选区外 → 清除选区记录（随后若长按出新选区，selectionchange 会重新记录）
+      lastSelRangeRef.current = null;
       // 桌面右键且无选区 → 通用菜单（粘贴/全选/查找），不等待
       if (!coarsePointer) {
         openCtxMenu(x, y);
@@ -1784,9 +1804,11 @@ export function CodeEditor({
           if (u.selectionSet || u.docChanged) {
             const head = u.state.selection.main.head;
             onCursorLineRef.current?.(u.state.doc.lineAt(head).number);
-            // M540：CM 选区有内容就记下范围（无选区/文档变更则作废）
+            // M540/M545：CM 选区有内容就记下范围；无选区→清除（点选区外=清记录）
             const m = u.state.selection.main;
-            lastSelRangeRef.current = m.empty ? null : { from: m.from, to: m.to, at: Date.now() };
+            lastSelRangeRef.current = m.empty
+              ? null
+              : { from: m.from, to: m.to, text: u.state.sliceDoc(m.from, m.to) };
           }
           // M45:光标/内容变了重算候选(防抖)
           if (u.docChanged || u.selectionSet) scheduleSuggest();
@@ -1804,7 +1826,7 @@ export function CodeEditor({
             // M535：触摸设备点「已选中的文字」→ 弹菜单（选区是 CM 的或原生选区；点选区内是显式动作，
             // 不是自动弹——平时选完不弹，只有用户再点一次选区才弹）
             if (coarsePointer && e.button === 0 && !e.ctrlKey && !e.metaKey && openSelMenuRef.current) {
-              // M542：CM → 原生 → 记忆，三级统一解析（拖动选择手柄后每次都知道有没有选中文字）
+              // M542/M545：CM → 原生 → 选区记录，统一解析
               const range = resolveSelRangeRef.current?.(view) ?? null;
               if (range && pointHitsSelRef.current?.(view, e.clientX, e.clientY, range)) {
                 e.preventDefault();
@@ -1812,6 +1834,8 @@ export function CodeEditor({
                 openSelMenuRef.current({ x: e.clientX, y: e.clientY });
                 return true;
               }
+              // M545：点在选区外 → 清除选区记录（用户定义：点选区外=清除）
+              lastSelRangeRef.current = null;
             }
             if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return false;
             const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });

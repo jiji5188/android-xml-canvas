@@ -1064,12 +1064,16 @@ export function CodeEditor({
         }
         return null;
       })();
-      const colorHit = hasSel ? findHexColorInText(selText) : null;
+      // M537：选区内无 # 开头 token 时，取选区前一个字符喂给 findHexColorInText 做回退
+      const prevCh =
+        selRange && selRange.from > 0 ? value.slice(selRange.from - 1, selRange.from) : "";
+      const colorHit = hasSel ? findHexColorInText(selText, prevCh) : null;
       if (colorHit && selRange) {
         items.push({
           key: "color", icon: "palette", label: tt("颜色选择器"),
           run: () => {
-            const f = selRange.from + colorHit.from;
+            // M537：colorHit.from 可能是 -1（# 在选区外前 1 位）→ 夹到 >= 0
+            const f = Math.max(0, selRange.from + colorHit.from);
             const t2 = selRange.from + colorHit.to;
             setColorPickerSel({ value: colorHit.value, from: f, to: t2 });
             setCtxMenu(null);

@@ -53,14 +53,50 @@ describe("M513b findHexColorInText（选区内找颜色 token）", () => {
   });
 });
 
+describe("M537 选区前一个字符是 # 时的回退", () => {
+  it("选区内只有 hex 段、# 在选区外 → 命中并把 # 纳入（from=-1）", () => {
+    // 源文本 #7AD0FF, 用户只选中了 7AD0FF
+    expect(findHexColorInText("7AD0FF", "#")).toEqual({ value: "#7AD0FF", from: -1, to: 7 });
+    expect(findHexColorInText("F00", "#")).toEqual({ value: "#F00", from: -1, to: 4 });
+    expect(findHexColorInText("80FF0000", "#")).toEqual({ value: "#80FF0000", from: -1, to: 9 });
+  });
+
+  it("前一个字符不是 # → 不回退", () => {
+    expect(findHexColorInText("7AD0FF", "x")).toBeNull();
+    expect(findHexColorInText("7AD0FF", " ")).toBeNull();
+    expect(findHexColorInText("7AD0FF", "")).toBeNull();
+    expect(findHexColorInText("7AD0FF")).toBeNull();
+  });
+
+  it("回退时 hex 段本身不合法 → 仍 null", () => {
+    expect(findHexColorInText("GGGGGG", "#")).toBeNull();
+    expect(findHexColorInText("12345", "#")).toBeNull(); // 5 位
+    expect(findHexColorInText("", "#")).toBeNull();
+  });
+
+  it("选区内已有 # token 时优先用选区内的，不走回退", () => {
+    expect(findHexColorInText("color=\"#F00\"", "#")).toEqual({ value: "#F00", from: 7, to: 11 });
+  });
+
+  it("回退分支要求 hex 段从选区第 0 位开始（前面不能有多余字符）", () => {
+    expect(findHexColorInText(" 7AD0FF", "#")).toBeNull();
+    expect(findHexColorInText(">7AD0FF", "#")).toBeNull();
+  });
+});
+
 describe("M512 CodeEditor 接线（源码护栏）", () => {
   const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
 
   it("M513b：颜色项改用 findHexColorInText + 选区文档位置（CM 或原生 posAtDOM）", () => {
-    expect(SRC).toContain("findHexColorInText(selText)");
+    expect(SRC).toContain("findHexColorInText(selText, prevCh)");
     expect(SRC).toContain("vv.posAtDOM(r.startContainer, r.startOffset)");
     expect(SRC).toContain("if (colorHit && selRange)");
     expect(SRC).toContain("tt(\"颜色选择器\")");
+  });
+
+  it("M537：取选区前一个字符做回退，替换起点夹到 >= 0", () => {
+    expect(SRC).toContain("selRange.from > 0 ? value.slice(selRange.from - 1, selRange.from)");
+    expect(SRC).toContain("Math.max(0, selRange.from + colorHit.from)");
   });
 
   it("确认后原位替换捕获的选区（不是当前光标）", () => {

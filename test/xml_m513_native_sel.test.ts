@@ -35,7 +35,7 @@ describe("M513 原生选区识别（源码护栏）", () => {
   });
 
   it("M538：长按有选中文字才弹；等到超时仍无选区 → 不弹菜单", () => {
-    expect(SRC).toContain("// M538：长按/右键只认「有选中文字」");
+    expect(SRC).toContain("仍无选区 → 不弹");
     expect(SRC).not.toContain("else openCtxMenu(p.x, p.y);");
     expect(SRC).toContain("ctxMenuOpenedAt");
     expect(SRC).toContain("ctxSelTextRef");

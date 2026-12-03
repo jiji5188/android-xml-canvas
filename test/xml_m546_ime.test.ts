@@ -22,9 +22,9 @@ describe("M546 输入法触发时机（源码护栏）", () => {
     expect(SRC).toContain("kbBaseHRef.current - h > 120");
   });
 
-  it("点选区内/菜单已开/滚动/长按都不开键盘", () => {
+  it("点选区带内/菜单已开/滚动/长按都不开键盘", () => {
     expect(SRC).toContain("if (ctxMenuRef.current) return; // 点击弹出了菜单 → 不开键盘");
-    expect(SRC).toContain("if (r && pointHitsSelRef.current?.(v, pt.clientX, pt.clientY, r)) return;");
+    expect(SRC).toContain("pointHitsSelRef.current?.(v, pt.clientX, pt.clientY, r, 40)");
     expect(SRC).toContain("if (lpFired || moved || dur > LONG_PRESS_MS) return;");
   });
 });

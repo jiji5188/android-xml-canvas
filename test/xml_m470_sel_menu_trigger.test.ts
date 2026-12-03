@@ -149,7 +149,7 @@ describe("M543 左耳/右耳手柄热区", () => {
   });
 
   it("长按/点按两条触发点都走统一命中判断", () => {
-    expect(SRC).toContain("pointHitsSelRef.current?.(view, e.clientX, e.clientY, range)");
+    expect(SRC).toContain("pointHitsSelRef.current?.(view, e.clientX, e.clientY, range, 40)");
     expect(SRC).toContain("pointHitsSelRef.current?.(v, x, y, r)");
   });
 });

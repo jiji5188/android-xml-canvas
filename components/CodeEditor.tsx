@@ -757,8 +757,12 @@ export function CodeEditor({
   const [colorPickerSel, setColorPickerSel] = useState<{ value: string; from: number; to: number } | null>(null);
   /** M535：程序自己改选区（全选/粘贴）时抑制一次 selectionchange（不弹菜单） */
   const selMenuSuppressed = useRef(false);
-  /** M535：触摸设备才有「点选区弹菜单」与「长按等原生选区」（按能力判断，不猜手势类型） */
-  const coarsePointer = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
+  /** M535：触摸设备才有「点选区弹菜单」与「长按等原生选区」（按能力判断，不猜手势类型）
+   *  M547：APK WebView 里 matchMedia 可能报 pointer:fine（长按就出通用菜单了），
+   *  加上 maxTouchPoints 判断，触摸设备必识别 */
+  const coarsePointer =
+    (typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches) ||
+    (typeof navigator !== "undefined" && (navigator.maxTouchPoints ?? 0) > 0);
   /** M535：点选区弹菜单（domEventHandlers 只建一次，走 ref 拿最新实现） */
   const openSelMenuRef = useRef<((p: { x: number; y: number }) => void) | null>(null);
   /** M471：粘贴失败提示（拿不到剪贴板内容时，不静默） */
@@ -790,7 +794,7 @@ export function CodeEditor({
    *  左耳（sta）手柄在选区起点的左下角，坐标换算常常落到选区外（pos = from-1 或下一行），
    *  而右耳（end）在旁边刚好算进选区 → 用户看到的「左耳走无选中路线、右耳正常」。 */
   const pointHitsSelRef = useRef<
-    ((view: EditorView, x: number, y: number, r: { from: number; to: number }) => boolean) | null
+    ((view: EditorView, x: number, y: number, r: { from: number; to: number }, bandBelow?: number) => boolean) | null
   >(null);
   useEffect(() => {
     if (ctxMenu) ctxMenuOpenedAt.current = Date.now();
@@ -822,23 +826,26 @@ export function CodeEditor({
     }
     return null;
   };
-  pointHitsSelRef.current = (view, x, y, r) => {
+  pointHitsSelRef.current = (view, x, y, r, bandBelow = 90) => {
     // 1) 文档位置命中（选区内部，或刚好压在两端）
     const pos = view.posAtCoords({ x, y });
     if (pos != null && isPosInSelection(pos, r.from, r.to)) return true;
     if (pos != null && (pos === r.from || pos === r.to)) return true;
-    // 2) 手柄热区：起点字符的左下方（左耳）/ 终点字符的右下方（右耳）
-    const c0 = view.coordsAtPos(r.from);
-    const c1 = view.coordsAtPos(r.to);
-    const zones: { c: { left: number; right: number; bottom: number } | null; l: number; rr: number }[] = [
-      { c: c0, l: 40, rr: 24 },
-      { c: c1, l: 24, rr: 40 },
-    ];
-    for (const z of zones) {
-      if (!z.c) continue;
-      if (x >= z.c.left - z.l && x <= z.c.right + z.rr && y >= z.c.bottom - 12 && y <= z.c.bottom + 56) {
-        return true;
+    // 2) M547：选区带包围盒——手柄悬在选区下方一截（左耳/右耳都是），
+    //  左耳 tap 的 posAtCoords 常落到下一行/选区前，单靠文档位置判不出；
+    //  按「选区覆盖的行块」算包围盒，水平放宽 80，下方放宽 bandBelow（tap 用 40、长按用 90，手柄圆 ~48px）
+    try {
+      const c0 = view.coordsAtPos(r.from);
+      const c1 = view.coordsAtPos(r.to);
+      if (c0 && c1) {
+        const xL = Math.min(c0.left, c1.left) - 80;
+        const xR = Math.max(c0.right, c1.right) + 80;
+        const yT = Math.min(c0.top, c1.top) - 8;
+        const yB = Math.max(c0.bottom, c1.bottom) + bandBelow;
+        if (x >= xL && x <= xR && y >= yT && y <= yB) return true;
       }
+    } catch {
+      /* 选区端点换算失败（滚出可视区）→ 不命中 */
     }
     return false;
   };
@@ -1235,7 +1242,7 @@ export function CodeEditor({
     const host = hostRef.current;
     if (!host) return;
     /** M535：长按（contextmenu）发出但选区还没就绪时挂起，等 selectionchange 补弹 */
-    let pendingCtx: { x: number; y: number } | null = null;
+    let pendingCtx: { x: number; y: number; memoryFallback?: boolean } | null = null;
     let waitTimer: number | null = null;
     const clearWait = () => {
       pendingCtx = null;
@@ -1315,20 +1322,46 @@ export function CodeEditor({
       e.preventDefault();
       const x = e.clientX;
       const y = e.clientY;
-      // M538：长按/右键只认「有选中文字」——有 → 弹菜单；没有 → 不弹（等一小会让原生选区就绪）
-      // M542：先看这个点是不是在「已选中的文字」里（含拖手柄后的选区记忆）→ 是就走选中路线
-      if (selRangeAtPoint(x, y)) {
+      // M547：先分「活选区 / 只有记录 / 没有」三条路（WebView 长按时 contextmenu 早于 selectionchange，
+      //  点手柄那一刻原生选区常被重置成 collapsed → 只能靠记录判）
+      const v0 = viewRef.current;
+      const liveSel = !!(
+        v0 &&
+        (!v0.state.selection.main.empty || nativeSelection().text)
+      );
+      if (liveSel) {
         openCtxMenuAtSelection({ x, y });
         return;
       }
-      // M545：长按在选区外 → 清除选区记录（随后若长按出新选区，selectionchange 会重新记录）
+      const mem = lastSelRangeRef.current;
+      const inBand = !!(mem && v0 && pointHitsSelRef.current?.(v0, x, y, mem));
+      if (inBand && v0) {
+        // 点在选区带内（手柄/选区内）但活选区没了 → 等一小会：
+        // 新长按产生新选区 → 弹新选区菜单；没产生 → 弹记录的菜单
+        clearWait();
+        pendingCtx = { x, y, memoryFallback: true };
+        waitTimer = window.setTimeout(() => {
+          waitTimer = null;
+          const p = pendingCtx;
+          pendingCtx = null;
+          if (!p) return;
+          const v1 = viewRef.current;
+          if (v1 && (!v1.state.selection.main.empty || nativeSelection().text)) {
+            openCtxMenuAtSelection({ x: p.x, y: p.y });
+          } else if (lastSelRangeRef.current) {
+            openCtxMenuAtSelection({ x: p.x, y: p.y }); // 记录还在 → 已选中路线
+          }
+        }, SEL_MENU_SELECTION_WAIT_MS);
+        return;
+      }
+      // 点在选区外（或完全没有记录）→ 清除选区记录（用户定义：点选区外=清除）
       lastSelRangeRef.current = null;
       // 桌面右键且无选区 → 通用菜单（粘贴/全选/查找），不等待
       if (!coarsePointer) {
         openCtxMenu(x, y);
         return;
       }
-      // 触摸长按：原生选区可能晚一两帧 → 有界等待；等到还没有 → 不显示菜单
+      // 触摸长按：原生选区可能晚一两帧 → 有界等待；等到还没有 → 不显示菜单（M538 规矩）
       clearWait();
       pendingCtx = { x, y };
       waitTimer = window.setTimeout(() => {
@@ -1491,7 +1524,7 @@ export function CodeEditor({
       const pt = e.changedTouches[0];
       if (v && pt) {
         const r = resolveSelRangeRef.current?.(v);
-        if (r && pointHitsSelRef.current?.(v, pt.clientX, pt.clientY, r)) return; // 点选区内 → 走菜单
+        if (r && pointHitsSelRef.current?.(v, pt.clientX, pt.clientY, r, 40)) return; // 点选区/手柄内 → 走菜单，不弹键盘
       }
       if (isKbOpen()) return; // 已显示 → 忽略
       setImeOff(false);
@@ -1930,9 +1963,9 @@ export function CodeEditor({
             // M535：触摸设备点「已选中的文字」→ 弹菜单（选区是 CM 的或原生选区；点选区内是显式动作，
             // 不是自动弹——平时选完不弹，只有用户再点一次选区才弹）
             if (coarsePointer && e.button === 0 && !e.ctrlKey && !e.metaKey && openSelMenuRef.current) {
-              // M542/M545：CM → 原生 → 选区记录，统一解析
+              // M542/M545：CM → 原生 → 选区记录，统一解析；tap 用手柄带（下方 40px，避免误伤下一行）
               const range = resolveSelRangeRef.current?.(view) ?? null;
-              if (range && pointHitsSelRef.current?.(view, e.clientX, e.clientY, range)) {
+              if (range && pointHitsSelRef.current?.(view, e.clientX, e.clientY, range, 40)) {
                 e.preventDefault();
                 view.focus();
                 openSelMenuRef.current({ x: e.clientX, y: e.clientY });

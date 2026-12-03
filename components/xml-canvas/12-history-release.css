@@ -467,6 +467,65 @@
   color: var(--axv-primary);
 }
 
+/* M524：面包屑（单层浏览）—— 项目名 > 一级 > 二级 …
+ * M524b：不换行，超出屏幕横向滚动（手机上也能调回根） */
+.axv-crumb {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0 2px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--axv-outline-variant);
+  background: var(--axv-surface);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.axv-crumb-part {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+.axv-crumb-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 18em;
+  min-width: 0;
+  padding: 3px 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--axv-on-surface-variant);
+  background: transparent;
+  flex: 0 0 auto;
+}
+.axv-crumb-seg:hover {
+  background: color-mix(in srgb, var(--axv-primary) 10%, transparent);
+}
+.axv-crumb-here {
+  color: var(--axv-title);
+  font-weight: 600;
+  cursor: default;
+}
+.axv-crumb-here:hover {
+  background: transparent;
+}
+.axv-crumb-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.axv-crumb-sep {
+  font-size: 15px;
+  color: var(--axv-outline, #79747e);
+  flex: 0 0 auto;
+}
+.axv-crumb-icon {
+  font-size: 15px;
+  flex: 0 0 auto;
+}
+
 /* 资源段二级 tab（图标 / 文本 / 颜色 / 其他） */
 .axv-pb-kinds {
   display: flex;

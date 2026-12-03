@@ -2109,6 +2109,8 @@ export const SRC_EN: SrcDict = {
   "折叠": "Collapse",
   "展开": "Expand",
   "文件夹": "Folder",
+  "当前目录": "Current folder",
+  "（空）": "(empty)",
   "正在编辑": "Editing",
   "布局文件": "Layout file",
   "按住拖动到目标目录": "Hold and drag to the target folder",

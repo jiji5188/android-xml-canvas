@@ -38,6 +38,8 @@ export interface ProjectSource {
   rootPath?: string;
   /** 列某一层的直接子项（rel="" 为项目根）；只读一层，不递归 */
   listChildren(rel: string): Promise<BrowseEntry[]>;
+  /** M524：不过滤地列一层（所有文件 + 除核心系统目录外的子目录）。面包屑浏览用；旧源没有此法时调用方退回 listChildren。 */
+  listChildrenAll?(rel: string): Promise<BrowseEntry[]>;
   /** 读一个 xml 文件内容 */
   readText(rel: string): Promise<string | null>;
   /** M159：读二进制文件（图片等）→ base64（不带 data: 前缀）；不支持就省略 */
@@ -241,6 +243,25 @@ export function webProjectSource(root: unknown, name: string): ProjectSource {
       }
       return [...sortEntries(dirs), ...sortEntries(files)];
     },
+    /** M524：不过滤——所有文件都列；目录只跳核心系统目录（.git/.gradle/.idea/.cxx/.kotlin/node_modules/captures），build 也保留（里面常有 apk/dex 想看） */
+    async listChildrenAll(rel: string) {
+      const target = rel ? await resolveDir(dir, rel) : dir;
+      if (!target) return [];
+      const out: BrowseEntry[] = [];
+      try {
+        for await (const e of target.values()) {
+          if (e.kind === "directory") {
+            if (coreSkipDirs.has(e.name.toLowerCase())) continue;
+            out.push({ kind: "dir", name: e.name, rel: joinRel(rel, e.name), handle: e });
+          } else {
+            out.push({ kind: "file", name: e.name, rel: joinRel(rel, e.name), handle: e });
+          }
+        }
+      } catch {
+        return [];
+      }
+      return [...sortEntries(out.filter((x) => x.kind === "dir")), ...sortEntries(out.filter((x) => x.kind === "file"))];
+    },
     async readText(rel: string) {
       try {
         const parent = rel ? await resolveDir(dir, parentOf(rel)) : dir;
@@ -353,6 +374,42 @@ export function nativeProjectSource(name: string, all: WsProject[], rootDir?: st
         const rest = it.rel.slice(prefix.length);
         if (!rest || rest.includes("/")) continue;
         if (it.kind === "file" && !/\.xml$/i.test(it.name) && !(isIconDirRel(rel) && isImageName(it.name)) && !isJavaSrcName(it.name)) continue;
+        out.push({ kind: it.kind, name: it.name, rel: it.rel, target: it.target });
+      }
+      return [...sortEntries(out.filter((e) => e.kind === "dir")), ...sortEntries(out.filter((e) => e.kind === "file"))];
+    },
+    /** M524：不过滤——所有文件都列；目录只跳核心系统目录（.git/.gradle/.idea/.cxx/.kotlin/node_modules/captures）。
+     *  旧 APK 无 listDir 时退回扁平列表（目录只认到有过文件的；build/ 这种纯产物目录可能列不全，属预期）。 */
+    async listChildrenAll(rel: string) {
+      const b = nativeBridge();
+      if (rootDir && (b?.listDir || hasAsyncIo())) {
+        try {
+          const abs = rel ? `${rootDir.replace(/\/+$/, "")}/${rel}` : rootDir;
+          const raw = hasAsyncIo() ? await listDirQueued(abs) : b && b.listDir ? b.listDir(abs) : null;
+          const parsed = raw ? (JSON.parse(raw) as { ok?: boolean; items?: { name: string; kind: string; path?: string }[] }) : null;
+          if (parsed?.ok && Array.isArray(parsed.items)) {
+            const out: BrowseEntry[] = [];
+            for (const it of parsed.items) {
+              if (it.kind === "dir") {
+                if (coreSkipDirs.has(it.name.toLowerCase())) continue;
+                out.push({ kind: "dir", name: it.name, rel: joinRel(rel, it.name) });
+              } else {
+                out.push({ kind: "file", name: it.name, rel: joinRel(rel, it.name), target: it.path });
+              }
+            }
+            return [...sortEntries(out.filter((e) => e.kind === "dir")), ...sortEntries(out.filter((e) => e.kind === "file"))];
+          }
+        } catch {
+          /* 退回下面的扁平列表 */
+        }
+      }
+      const prefix = rel ? `${rel}/` : "";
+      const out: BrowseEntry[] = [];
+      for (const it of all) {
+        if (it.rel === rel) continue;
+        if (!it.rel.startsWith(prefix)) continue;
+        const rest = it.rel.slice(prefix.length);
+        if (!rest || rest.includes("/")) continue;
         out.push({ kind: it.kind, name: it.name, rel: it.rel, target: it.target });
       }
       return [...sortEntries(out.filter((e) => e.kind === "dir")), ...sortEntries(out.filter((e) => e.kind === "file"))];

@@ -1067,7 +1067,7 @@ export function CodeEditor({
       if (hasSel) items.push({ key: "cut", icon: "content_cut", label: tt("剪切"), run: ctxCut });
       items.push({ key: "paste", icon: "content_paste", label: tt("粘贴"), run: ctxPaste });
       items.push({ key: "selectall", icon: "select_all", label: tt("全选"), run: ctxSelectAll });
-      items.push({ key: "find", icon: "find", label: tt("查找"), run: ctxFind });
+      items.push({ key: "find", icon: "search", label: tt("查找"), run: ctxFind });
       // 文档项：选中类/方法时，用 symbolDoc 取 Javadoc/KDoc；资源引用走 hoverTip
       const token = selText.trim() || cursorToken();
       let doc: { title: string; body: string } | null = null;

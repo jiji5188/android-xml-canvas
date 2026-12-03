@@ -1396,11 +1396,33 @@ export function CodeEditor({
     };
     openSelMenuRef.current = (p) => openCtxMenuAtSelection(p);
     openMenuRef.current = (p) => openCtxMenu(p.x, p.y);
+    // M549：壳层原生 tap 转发（光标/选区手柄是 Chromium 原生层，按在手柄上页面收不到触摸事件）
+    // 壳 dispatchTouchEvent 识别单击后调 window.__axvNativeTap(cssX, cssY)；这里判手柄热区后弹对应菜单
+    const w9 = window as unknown as { __axvNativeTap?: (x: number, y: number) => void };
+    w9.__axvNativeTap = (x: number, y: number) => {
+      const h = hostRef.current;
+      const v = viewRef.current;
+      if (!h || !v) return;
+      const rc = h.getBoundingClientRect();
+      if (x < rc.left || x > rc.right || y < rc.top || y > rc.bottom) return; // 不在编辑器内，忽略
+      // 页面自己的触摸路径刚弹过菜单（touchend/mousedown 已处理）→ 忽略转发，防双弹
+      if (Date.now() - ctxMenuOpenedAt.current < 450) return;
+      const range = resolveSelRangeRef.current?.(v) ?? null;
+      if (range && pointHitsSelRef.current?.(v, x, y, range, 90)) {
+        openSelMenuRef.current?.({ x, y });
+        return;
+      }
+      if (!range && caretHandleAt(v, x, y)) {
+        openMenuRef.current?.({ x, y });
+      }
+    };
     host.addEventListener("contextmenu", onCtx);
     document.addEventListener("selectionchange", onSelChange);
     return () => {
       host.removeEventListener("contextmenu", onCtx);
       document.removeEventListener("selectionchange", onSelChange);
+      const w10 = window as unknown as { __axvNativeTap?: (x: number, y: number) => void };
+      delete w10.__axvNativeTap;
       openSelMenuRef.current = null;
       openMenuRef.current = null;
       clearWait();

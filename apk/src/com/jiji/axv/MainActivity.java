@@ -33,6 +33,7 @@ import android.util.Base64;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
@@ -4082,6 +4083,50 @@ public class MainActivity extends Activity {
         String ext = path.substring(dot + 1).toLowerCase(Locale.ROOT);
         String m = MIME.get(ext);
         return m == null ? "application/octet-stream" : m;
+    }
+
+    /* ===== M549：原生 tap 转发 —— 光标/选区手柄是 Chromium 原生层画的，
+     *  手指按在手柄上时页面收不到任何触摸事件（Chromium 手势层先截走）。
+     *  壳在这里识别「快速单击」，把屏幕坐标换算成 WebView CSS 坐标转给 JS；
+     *  页面侧 window.__axvNativeTap(x,y) 自行判断是否落在手柄热区（编辑器内才响应）。 */
+    private float nTapDownX, nTapDownY;
+    private boolean nTapTracking;
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (web != null) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                nTapDownX = ev.getRawX();
+                nTapDownY = ev.getRawY();
+                nTapTracking = ev.getPointerCount() == 1;
+            } else if (nTapTracking && action == MotionEvent.ACTION_UP) {
+                nTapTracking = false;
+                long dur = ev.getEventTime() - ev.getDownTime();
+                float dx = ev.getRawX() - nTapDownX;
+                float dy = ev.getRawY() - nTapDownY;
+                float slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                if (dur < 350 && dx * dx + dy * dy <= slop * slop) {
+                    try {
+                        int[] loc = new int[2];
+                        web.getLocationOnScreen(loc);
+                        float den = getResources().getDisplayMetrics().density;
+                        float cssX = (ev.getRawX() - loc[0]) / den;
+                        float cssY = (ev.getRawY() - loc[1]) / den;
+                        web.evaluateJavascript(
+                            "window.__axvNativeTap&&window.__axvNativeTap(" + cssX + "," + cssY + ")", null);
+                    } catch (Throwable t) {
+                        Log.e(TAG, "native tap fwd", t);
+                    }
+                }
+            } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
+                float dx = ev.getRawX() - nTapDownX;
+                float dy = ev.getRawY() - nTapDownY;
+                float slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                if (dx * dx + dy * dy > slop * slop) nTapTracking = false;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override

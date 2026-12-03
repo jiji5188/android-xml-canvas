@@ -4117,11 +4117,17 @@ public class MainActivity extends Activity {
                     try {
                         int[] loc = new int[2];
                         web.getLocationOnScreen(loc);
-                        float den = getResources().getDisplayMetrics().density;
-                        float cssX = (ev.getRawX() - loc[0]) / den;
-                        float cssY = (ev.getRawY() - loc[1]) / den;
+                        int ww = Math.max(1, web.getWidth());
+                        int wh = Math.max(1, web.getHeight());
+                        // M551：传「占 WebView 宽高的比例」而不是像素 —— density/viewport 缩放怎么变都对得上
+                        //  （之前按 density 除，WebView 一旦有缩放/initial-scale 就偏了，表现为点击热区“偶尔失灵”）
+                        float fx = (ev.getRawX() - loc[0]) / (float) ww;
+                        float fy = (ev.getRawY() - loc[1]) / (float) wh;
+                        if (fx < 0f || fx > 1f || fy < 0f || fy > 1f) {
+                            return super.dispatchTouchEvent(ev);
+                        }
                         web.evaluateJavascript(
-                            "window.__axvNativeTap&&window.__axvNativeTap(" + cssX + "," + cssY + ")", null);
+                            "window.__axvNativeTap&&window.__axvNativeTap(" + fx + "," + fy + ",1)", null);
                     } catch (Throwable t) {
                         Log.e(TAG, "native tap fwd", t);
                     }

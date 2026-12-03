@@ -30,10 +30,18 @@ describe("M548 无选中时光标手柄点击 → 通用菜单（粘贴/全选/�
   });
 
   it("M549：壳层原生 tap 转发 —— 注册 window.__axvNativeTap，热区判定后弹对应菜单", () => {
-    expect(SRC).toContain("w9.__axvNativeTap = (x: number, y: number) => {");
+    expect(SRC).toContain("w9.__axvNativeTap = (x: number, y: number, frac?: number) => {");
     expect(SRC).toContain("if (Date.now() - ctxMenuOpenedAt.current < 450) return;"); // 防双弹
-    expect(SRC).toContain("pointHitsSelRef.current?.(v, x, y, range, 90)");
+    expect(SRC).toContain("pointHitsSelRef.current?.(v, px, py, range, 90)");
     expect(SRC).toContain("delete w10.__axvNativeTap;");
+  });
+
+  it("M551：坐标用比例传递（占 WebView 宽高的百分比，页面用 innerWidth 还原）", () => {
+    expect(SRC).toContain("const px = frac ? x * window.innerWidth : x;");
+    expect(SRC).toContain("const py = frac ? y * window.innerHeight : y;");
+    const JAVA2 = readFileSync(path.join(process.cwd(), "apk/src/com/jiji/axv/MainActivity.java"), "utf8");
+    expect(JAVA2).toContain("float fx = (ev.getRawX() - loc[0]) / (float) ww;");
+    expect(JAVA2).toContain("window.__axvNativeTap(\" + fx + \",\" + fy + \",1)");
   });
 
   it("M549：壳 MainActivity.java 有 dispatchTouchEvent 转发（源码护栏）", () => {

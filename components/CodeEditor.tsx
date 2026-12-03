@@ -1417,22 +1417,25 @@ export function CodeEditor({
     }
     // M549：壳层原生 tap 转发（光标/选区手柄是 Chromium 原生层，按在手柄上页面收不到触摸事件）
     // 壳 dispatchTouchEvent 识别单击后调 window.__axvNativeTap(cssX, cssY)；这里判手柄热区后弹对应菜单
-    const w9 = window as unknown as { __axvNativeTap?: (x: number, y: number) => void };
-    w9.__axvNativeTap = (x: number, y: number) => {
+    const w9 = window as unknown as { __axvNativeTap?: (x: number, y: number, frac?: number) => void };
+    w9.__axvNativeTap = (x: number, y: number, frac?: number) => {
       const h = hostRef.current;
       const v = viewRef.current;
       if (!h || !v) return;
+      // M551：壳发的是「占 WebView 宽高的比例」→ 用自己视口宽度还原成 CSS 坐标
+      const px = frac ? x * window.innerWidth : x;
+      const py = frac ? y * window.innerHeight : y;
       const rc = h.getBoundingClientRect();
-      if (x < rc.left || x > rc.right || y < rc.top || y > rc.bottom) return; // 不在编辑器内，忽略
+      if (px < rc.left || px > rc.right || py < rc.top || py > rc.bottom) return; // 不在编辑器内，忽略
       // 页面自己的触摸路径刚弹过菜单（touchend/mousedown 已处理）→ 忽略转发，防双弹
       if (Date.now() - ctxMenuOpenedAt.current < 450) return;
       const range = resolveSelRangeRef.current?.(v) ?? null;
-      if (range && pointHitsSelRef.current?.(v, x, y, range, 90)) {
-        openSelMenuRef.current?.({ x, y });
+      if (range && pointHitsSelRef.current?.(v, px, py, range, 90)) {
+        openSelMenuRef.current?.({ x: px, y: py });
         return;
       }
-      if (!range && caretHandleAt(v, x, y)) {
-        openMenuRef.current?.({ x, y });
+      if (!range && caretHandleAt(v, px, py)) {
+        openMenuRef.current?.({ x: px, y: py });
       }
     };
     host.addEventListener("contextmenu", onCtx);
@@ -1440,7 +1443,7 @@ export function CodeEditor({
     return () => {
       host.removeEventListener("contextmenu", onCtx);
       document.removeEventListener("selectionchange", onSelChange);
-      const w10 = window as unknown as { __axvNativeTap?: (x: number, y: number) => void };
+      const w10 = window as unknown as { __axvNativeTap?: (x: number, y: number, frac?: number) => void };
       delete w10.__axvNativeTap;
       if (bridgeEl) {
         bridgeEl.removeEventListener("focus", onEditorFocus);

@@ -22,7 +22,7 @@ export interface ProjectLintsState {
 export function useProjectLints(
   aiFileIo: AiFileIo | null,
   projectRev: number,
-  deps: { javaResEnv: JavaResEnv; xmlResEnv: XmlResEnv; knownMethods: string[] },
+  deps: { javaResEnv: JavaResEnv; xmlResEnv: XmlResEnv; knownMethods: string[]; resFullReady?: boolean },
 ) {
   const [state, setState] = useState<ProjectLintsState>({ result: null, scanning: false, scanned: 0 });
   const cancelRef = useRef(false);
@@ -52,6 +52,8 @@ export function useProjectLints(
           mipmap: d.javaResEnv.mipmap,
           style: d.javaResEnv.style,
         },
+        // M530：全量资源索引就绪才跑 R.id/R.drawable「不存在」检查（resFullReady 未传/未就绪 = 部分数据，一律跳过，防误报成百上千条）
+        resKnown: d.resFullReady === true,
         knownMethods: d.knownMethods,
       },
       resEnv: d.xmlResEnv,
@@ -70,7 +72,7 @@ export function useProjectLints(
     cancelRef.current = false;
     const timer = window.setTimeout(() => void runRef.current(false), 600); // 等 res 索引先建好再扫
     return () => { window.clearTimeout(timer); };
-  }, [aiFileIo, projectRev]);
+  }, [aiFileIo, projectRev, deps.resFullReady]); // M530：全量索引就绪后重扫一次，启用 R 检查
 
   return { ...state, rescanNow: useCallback(() => void runRef.current(true), []), cancel: useCallback(() => { cancelRef.current = true; }, []) };
 }

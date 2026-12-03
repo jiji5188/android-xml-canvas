@@ -1184,7 +1184,7 @@ const allDrawableNames = useMemo(() => {
   const { doFormat, doFixAll } = useFormatFix(() => ({
     flushXml, currentXml, openRel, editorTheme, setXmlAndTrack, lints, setExportNote,
   }));
-  const projectLints = useProjectLints(aiFileIo, projectRev, { javaResEnv, xmlResEnv: projXmlResEnv, knownMethods: projMethods }); // M525 项目整体检查
+  const projectLints = useProjectLints(aiFileIo, projectRev, { javaResEnv, xmlResEnv: projXmlResEnv, knownMethods: projMethods, resFullReady }); // M525 项目整体检查 M530 带全量索引就绪位
     /** M366 step17：ConstraintLayout 约束编辑域（autoNotes/commitMany/onConstraintDraw/runAutoConstrain/clearConstraints）
    *  → components/use-constraint.ts */
   const {

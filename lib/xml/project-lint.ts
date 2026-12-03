@@ -17,6 +17,7 @@ import type { AiFileIo } from "./ai-tools";
 import { buildLexicon, mergeLexicon, resolveClassMethods, type Lexicon } from "./lexicon";
 import { loadSdkLexicon } from "./sdk-lexicon";
 import { primaryClassName } from "./java-typed-methods";
+import { collectIdsFromLayout, collectValuesNames } from "./java-res-env";
 
 export type Severity = "error" | "warn";
 
@@ -139,6 +140,76 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
     }
   }
 
+  // ---- M533：自建全量资源索引 ----
+  // UI 侧 loadProjectResIndex 有 limit(320)/MAX_READS 截断：values+layout+menu 先填满 items，
+  // drawable 目录下的 selector/shape XML 整批被跳 → R.drawable 成批误报；布局读取被截断 → @+id 缺失。
+  // 这里直接扫项目：id 从已收集的全部布局抽（零额外 IO）；drawable/mipmap 只列目录；values/menu 读文本。
+  // 自扫完整且未触读上限才把 resKnown 置真；任何不确定 → resKnown=false（整类跳过，宁漏不误）。
+  const uniqStr = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))];
+  const selfIds = new Set<string>();
+  const selfIdTag: Record<string, string> = {};
+  for (const f of layouts) {
+    const got = collectIdsFromLayout(f.text);
+    for (const id of got.ids) selfIds.add(id);
+    for (const [k, v] of Object.entries(got.idTag)) if (!selfIdTag[k]) selfIdTag[k] = v;
+  }
+  const selfDrawables = new Set<string>();
+  const selfMipmaps = new Set<string>();
+  const selfMenuIds = new Set<string>();
+  const selfValues: Partial<Record<"string" | "color" | "dimen" | "style", Set<string>>> = {};
+  let selfScanOk = false;
+  let selfCapHit = false;
+  if (io && !opts.listFiles) {
+    let resRoot = "";
+    for (const f of layouts) {
+      const parts = f.rel.split("/");
+      const idx = parts.lastIndexOf("res");
+      if (idx >= 0 && idx < parts.length - 2) { resRoot = parts.slice(0, idx + 1).join("/"); break; }
+    }
+    if (resRoot) {
+      try {
+        const rr = await io.list(resRoot);
+        if (rr.ok) {
+          const dirs = (rr.items ?? []).filter((x) => x.kind === "dir").map((x) => x.rel ?? `${resRoot}/${x.name}`);
+          let reads = 0;
+          const MAX_SELF_READS = 600;
+          for (const d of dirs) {
+            const base = d.slice(d.lastIndexOf("/") + 1);
+            const lr = await io.list(d);
+            if (!lr.ok) { selfCapHit = true; break; }
+            const files = (lr.items ?? []).filter((x) => x.kind === "file");
+            if (/^(drawable|mipmap)/.test(base)) {
+              const into = /^mipmap/.test(base) ? selfMipmaps : selfDrawables;
+              for (const it of files) into.add(it.name.replace(/\.[^.]+$/, ""));
+              continue;
+            }
+            const isValues = /^values/.test(base);
+            const isIdDir = /^(menu|navigation|xml)/.test(base);
+            if (!isValues && !isIdDir) continue;
+            for (const it of files) {
+              if (!/\.xml$/i.test(it.name)) continue;
+              if (reads >= MAX_SELF_READS) { selfCapHit = true; break; }
+              reads++;
+              const t = await io.read(it.rel ?? `${d}/${it.name}`);
+              if (!t.ok || typeof t.text !== "string") continue;
+              if (isValues) {
+                const kind = /^(strings|colors|dimens|styles|themes|attrs)\.xml$/i.exec(it.name)?.[1]?.toLowerCase() as
+                  | "strings" | "colors" | "dimens" | "styles" | "themes" | "attrs" | undefined;
+                collectValuesNames(t.text, selfValues, kind);
+              } else {
+                for (const m of t.text.matchAll(/@\+id\/([A-Za-z_]\w*)/g)) selfMenuIds.add(m[1]);
+              }
+            }
+            if (selfCapHit) break;
+          }
+          selfScanOk = true;
+        }
+      } catch {
+        selfScanOk = false;
+      }
+    }
+  }
+
   // ---- M526：全项目符号并集 ----
   // 单文件 lint 只认本类声明 → 父类字段、同包类成员、其他文件声明的字段/方法大量误报「用了 X 但本类没声明」。
   // 先把所有 Java 文件声明过的名字并起来嗂 allowNames，只报「全项目都没声明」的（真实拼错/垃圾代码）。
@@ -182,6 +253,38 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
     sdkMethods: opts.sdkMethods ?? opts.javaOpts?.sdkMethods,
     allowNames: globalNames,
   };
+  // M533：并入自扫资源（union，宁全勿缺）
+  if (selfIds.size || selfMenuIds.size) {
+    javaOpts.ids = uniqStr([...(javaOpts.ids ?? []), ...selfIds, ...selfMenuIds]);
+  }
+  const selfLayoutNames = layouts.map((f) => f.rel.slice(f.rel.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
+  if (selfScanOk) {
+    javaOpts.idTag = { ...selfIdTag, ...(javaOpts.idTag ?? {}) };
+    javaOpts.res = {
+      layout: uniqStr([...(javaOpts.res?.layout ?? []), ...selfLayoutNames]),
+      string: uniqStr([...(javaOpts.res?.string ?? []), ...(selfValues.string ? [...selfValues.string] : [])]),
+      drawable: uniqStr([...(javaOpts.res?.drawable ?? []), ...selfDrawables]),
+      color: uniqStr([...(javaOpts.res?.color ?? []), ...(selfValues.color ? [...selfValues.color] : [])]),
+      dimen: uniqStr([...(javaOpts.res?.dimen ?? []), ...(selfValues.dimen ? [...selfValues.dimen] : [])]),
+      mipmap: uniqStr([...(javaOpts.res?.mipmap ?? []), ...selfMipmaps]),
+      style: uniqStr([...(javaOpts.res?.style ?? []), ...(selfValues.style ? [...selfValues.style] : [])]),
+    };
+    // 自扫未触读上限 = 表完整 → 可跑「不存在」检查；触上限 = 可能缺 → 跳过（宁漏不误）
+    javaOpts.resKnown = !selfCapHit;
+  }
+  // 布局 XML 资源引用检查：自扫完整时用合并后的全量表，否则用调用方传入的
+  const mergedResEnv: XmlResEnv = selfScanOk && !selfCapHit
+    ? {
+        layout: uniqStr([...(opts.resEnv?.layout ?? []), ...selfLayoutNames]),
+        drawable: uniqStr([...(opts.resEnv?.drawable ?? []), ...selfDrawables]),
+        mipmap: uniqStr([...(opts.resEnv?.mipmap ?? []), ...selfMipmaps]),
+        string: uniqStr([...(opts.resEnv?.string ?? []), ...(selfValues.string ? [...selfValues.string] : [])]),
+        color: uniqStr([...(opts.resEnv?.color ?? []), ...(selfValues.color ? [...selfValues.color] : [])]),
+        dimen: uniqStr([...(opts.resEnv?.dimen ?? []), ...(selfValues.dimen ? [...selfValues.dimen] : [])]),
+        style: uniqStr([...(opts.resEnv?.style ?? []), ...(selfValues.style ? [...selfValues.style] : [])]),
+        id: uniqStr([...(opts.resEnv?.id ?? []), ...selfIds, ...selfMenuIds]),
+      }
+    : (opts.resEnv ?? {});
 
   interface LintTarget {
     rel: string;
@@ -212,7 +315,7 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
       }
     } else {
       // 布局：结构 lint + 资源引用检查（用现成 R 表，拼错的资源名报错）
-      const out: LintIssue[] = [...lintXml(f.text), ...checkXmlResRefs(f.text, opts.resEnv ?? {})];
+      const out: LintIssue[] = [...lintXml(f.text), ...checkXmlResRefs(f.text, mergedResEnv)];
       for (const it of out) {
         issues.push({ file: f.rel, line: it.line ?? 0, level: it.level, message: it.message, code: it.code });
       }

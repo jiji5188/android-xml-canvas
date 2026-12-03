@@ -1,0 +1,189 @@
+// lib/xml/project-lint.ts — M525：项目级整体代码检查（打开项目后台扫 Java + 布局）
+//
+// 背景（用户 2026-12-03 拍板）：像 AIDE 那样打开项目做一次整体检查，结果进底部「问题」抽屉
+// 按文件分组展示、点一下跳文件+行。先扫 Java + 布局（用户指定），XML 资源检查后续补。
+//
+// 复用现有的单文件检查器（lintJava / lintXml / checkXmlResRefs）+ 现成的 R 表（javaResEnv），
+// 加一个「枚举全项目文件」的批次循环。纯逻辑层，Node 可单测（文件枚举用注入的 listFiles）。
+
+import { lintJava } from "./java-lint";
+import type { JavaLintOpts } from "./java-lint";
+import { lintXml, type LintIssue } from "./lint";
+import { checkXmlResRefs } from "./xml-res-check";
+import type { XmlResEnv } from "./xml-res-check";
+import { loadProjectJavaFiles } from "./java-files";
+import type { AiFileIo } from "./ai-tools";
+
+export type Severity = "error" | "warn";
+
+/** 一条项目级诊断（跨文件） */
+export interface ProjectLintIssue {
+  /** 相对项目根的文件路径（Java 源 / 布局 xml） */
+  file: string;
+  /** 1 起行号（0 = 文件级） */
+  line: number;
+  level: Severity;
+  message: string;
+  /** 机器可读 code（同 LintIssue） */
+  code?: string;
+}
+
+export interface ProjectLintFileGroup {
+  file: string;
+  items: ProjectLintIssue[];
+}
+
+export interface ProjectLintResult {
+  issues: ProjectLintIssue[];
+  /** 按文件分好的组（保留 issues 的顺序，只是套了壳，方便 UI 折叠） */
+  byFile: ProjectLintFileGroup[];
+  /** 扫到的文件数 / 跳过的文件数（UI 显示「扫了 N 个文件」） */
+  scannedFiles: number;
+  /** 是否触到预算上限（大项目截断，UI 提示「仅前 N 个文件」） */
+  truncated: boolean;
+  /** 检查耗时 ms（UI 可选显示） */
+  ms: number;
+}
+
+export interface LintFileEntry {
+  rel: string;
+  text: string;
+}
+
+export interface ProjectLintOpts {
+  /** Java 检查用的 R 表 / 已知方法（来自 use-lints 的 javaResEnv + projMethods） */
+  javaOpts?: JavaLintOpts;
+  /** 布局引用检查用的资源清单 */
+  resEnv?: XmlResEnv;
+  /** 项目里其它文件声明过的方法名（防「自己的方法」被当拼写错） */
+  knownMethods?: string[];
+  /** SDK 方法名池（M454） */
+  sdkMethods?: string[];
+  /** 项目词库里的类名（M352） */
+  allowNames?: string[];
+  /** 扫描深度 / 文件预算上限（默认 java-files 的 MAX_DEPTH=30 / MAX_FILES=2000） */
+  maxDepth?: number;
+  /** 布局 xml 匹配（默认 res/layout 及带限定符的目录下的 *.xml） */
+  isLayout?: (rel: string) => boolean;
+  /** 注入「列全项目文件」的枚举器（测试用）；不传 = 用 loadProjectJavaFiles 走 Java + 布局 */
+  listFiles?: () => Promise<LintFileEntry[]>;
+  /** 进度回调（每处理 N 个文件触发一次，UI 显示「检查中 n/m」） */
+  onProgress?: (done: number, total: number | null) => void;
+  /** 取消标志（轮询：返回 true 则停止） */
+  shouldCancel?: () => boolean;
+}
+
+const LAYOUT_RE = /(^|\/)res\/layout[\w-]*\/[\w.-]+\.xml$/i;
+
+export function isLayoutRel(rel: string): boolean {
+  return LAYOUT_RE.test(rel);
+}
+
+/**
+ * 扫全项目 Java + 布局，跑单文件检查器，汇总成跨文件诊断。
+ * Java 走 loadProjectJavaFiles（已含预算/深度/跳过目录）；布局另用 list 枚举（loadProjectJavaFiles 不收 xml）。
+ * 分批 idle 执行 + 进度回调 + 可取消，避免大项目冻 UI。
+ */
+export async function lintProject(io: AiFileIo | null | undefined, opts: ProjectLintOpts = {}): Promise<ProjectLintResult> {
+  const t0 = performance.now();
+  const isLayout = opts.isLayout ?? isLayoutRel;
+  const issues: ProjectLintIssue[] = [];
+  let scannedFiles = 0;
+  let truncated = false;
+
+  const idle = () => new Promise<void>((r) => (typeof requestIdleCallback === "function" ? requestIdleCallback(() => r(), { timeout: 200 }) : setTimeout(r, 0)));
+
+  // ---- Java 文件：复用 loadProjectJavaFiles（预算/跳过目录已做好）----
+  let javaFiles: { rel: string; text: string }[] = [];
+  if (!opts.listFiles && io) {
+    const report = { skipped: [] as { rel: string; reason: string }[] };
+    javaFiles = await loadProjectJavaFiles(io, opts.maxDepth ?? 30, undefined, (r) => {
+      report.skipped = r.skipped;
+    });
+    truncated = (report as unknown as { truncated?: boolean }).truncated ?? false;
+  }
+
+  // ---- 布局文件：枚举 res/layout*/*.xml（listChildrenAll 风格的目录递归，只收布局）----
+  const layouts: { rel: string; text: string }[] = [];
+  if (io && !opts.listFiles) {
+    const walkLayouts = async (rel: string, depth: number): Promise<void> => {
+      if (depth > (opts.maxDepth ?? 30)) { truncated = true; return; }
+      const r = await io.list(rel);
+      if (!r.ok) return;
+      for (const it of r.items ?? []) {
+        if (it.kind === "dir") {
+          await walkLayouts(it.rel, depth + 1);
+        } else if (isLayout(it.rel)) {
+          const t = await io.read(it.rel);
+          if (t.ok && typeof t.text === "string") layouts.push({ rel: it.rel, text: t.text });
+        }
+      }
+    };
+    await walkLayouts("", 0);
+  }
+
+  // 注入的枚举器（测试用）：自己决定扫哪些
+  if (opts.listFiles) {
+    const files = await opts.listFiles();
+    for (const f of files) {
+      if (isLayout(f.rel)) layouts.push(f);
+      else javaFiles.push(f);
+    }
+  }
+
+  // ---- 跑检查（分批 idle + 进度 + 可取消）----
+  const javaOpts: JavaLintOpts = {
+    ...(opts.javaOpts ?? {}),
+    knownMethods: opts.knownMethods ?? opts.javaOpts?.knownMethods,
+    sdkMethods: opts.sdkMethods ?? opts.javaOpts?.sdkMethods,
+    allowNames: opts.allowNames ?? opts.javaOpts?.allowNames,
+  };
+
+  interface LintTarget {
+    rel: string;
+    text: string;
+    kind: "java" | "layout";
+  }
+  const all: LintTarget[] = [
+    ...javaFiles.map((f) => ({ ...f, kind: "java" as const })),
+    ...layouts.map((f) => ({ ...f, kind: "layout" as const })),
+  ];
+  const total = all.length;
+
+  for (let i = 0; i < all.length; i++) {
+    if (opts.shouldCancel?.()) break;
+    const f = all[i];
+    scannedFiles++;
+    if (f.kind === "java") {
+      const isKt = /\.kts?$/i.test(f.rel);
+      const j = lintJava(f.text, { ...javaOpts, isKotlin: isKt });
+      for (const it of j) {
+        if (it.sev === "error" || it.sev === "warn") {
+          issues.push({ file: f.rel, line: it.line ?? 0, level: it.sev, message: it.msg, code: it.code });
+        }
+      }
+    } else {
+      // 布局：结构 lint + 资源引用检查（用现成 R 表，拼错的资源名报错）
+      const out: LintIssue[] = [...lintXml(f.text), ...checkXmlResRefs(f.text, opts.resEnv ?? {})];
+      for (const it of out) {
+        issues.push({ file: f.rel, line: it.line ?? 0, level: it.level, message: it.message, code: it.code });
+      }
+    }
+    // 每 12 个文件让一次出 + 报进度
+    if ((i + 1) % 12 === 0 || i + 1 === total) {
+      opts.onProgress?.(i + 1, total);
+      await idle();
+    }
+  }
+
+  // 按文件分组（稳定：先按 file 排，组内按 line 排）
+  issues.sort((a, b) => (a.file === b.file ? a.line - b.line : a.file < b.file ? -1 : 1));
+  const byFile: { file: string; items: ProjectLintIssue[] }[] = [];
+  for (const it of issues) {
+    let g = byFile[byFile.length - 1];
+    if (!g || g.file !== it.file) { g = { file: it.file, items: [] }; byFile.push(g); }
+    g.items.push(it);
+  }
+
+  return { issues, byFile, scannedFiles, truncated, ms: Math.round(performance.now() - t0) };
+}

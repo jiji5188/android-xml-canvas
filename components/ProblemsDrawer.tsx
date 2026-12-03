@@ -82,6 +82,21 @@ export interface ProblemsDrawerProps {
   problems: { line: number; msg: string }[];
   /** 点击某条问题 → 跳代码行 */
   onGotoLine: (line: number) => void;
+  /** M525：项目整体检查结果（按文件分组）。传了就盖掉纯当前文件的 problems 视图，
+   *  显示「按文件折叠 + 点跳文件+行」。不传 = 保持旧的单文件视图。 */
+  projectLints?: {
+    byFile: { file: string; items: { line: number; level: "error" | "warn"; message: string }[] }[];
+    scannedFiles: number;
+    /** 扫描中的实时进度（已处理文件数）；完成时 = scannedFiles */
+    scanned: number;
+    truncated: boolean;
+    ms: number;
+    scanning: boolean;
+  } | null;
+  /** M525：项目检查当前打开的文件 rel（用于在分组视图里把该文件标「当前」+ 放最前） */
+  currentFileRel?: string | null;
+  /** M525：强制重扫（把手上的小按钮） */
+  onRescan?: () => void;
   /** M191：构建日志列表（新在前）；没有就不显示小点 */
   buildLogs?: BuildLogEntry[];
   /** M445：点击构建日志里的错误定位（文件:行）→ 打开该文件并跳到行。传了就渲染可点击定位列表 */
@@ -108,7 +123,103 @@ export interface ProblemsDrawerProps {
   hideOnKeyboard?: boolean;
 }
 
-export function ProblemsDrawer({ problems, onGotoLine, buildLogs, onGotoFileLine, runtimeLogs, onClearRuntimeLog, statusSlot, insetLeft, insetRight, tr, forceView, onOpenChange, hideOnKeyboard }: ProblemsDrawerProps) {
+/** M525：项目整体检查的「问题」tab 内容体——按文件折叠 + 点跳文件+行。
+ * 扫中时显示进度；完成后显示分组结果（当前文件置顶 + 红/黄点）。
+ */
+type TranslateFn = (key: string, fallback: string, vars?: Record<string, string | number>) => string;
+function ProjectLintsBody({
+  data, currentFileRel, onGotoFileLine, onRescan, tr,
+}: {
+  data: NonNullable<ProblemsDrawerProps["projectLints"]>;
+  currentFileRel?: string | null;
+  onGotoFileLine?: (rel: string, line: number) => void;
+  onRescan?: () => void;
+  tr: TranslateFn;
+}) {
+  // 当前文件那组放最前（其余按 byFile 原序）
+  const groups = data.byFile.length
+    ? [
+        ...data.byFile.filter((g) => g.file === currentFileRel),
+        ...data.byFile.filter((g) => g.file !== currentFileRel),
+      ]
+    : [];
+  const totalIssues = data.byFile.reduce((a, g) => a + g.items.length, 0);
+  const errCount = data.byFile.reduce((a, g) => a + g.items.filter((i) => i.level === "error").length, 0);
+  const warnCount = totalIssues - errCount;
+
+  if (data.scanning && totalIssues === 0) {
+    return (
+      <div className="axv-drawer-empty">
+        {tr("检查中…", "Checking…")}
+        {data.scanned > 0 ? " · " + tr("已扫 {n} 个文件", "{n} files scanned").replace("{n}", String(data.scanned)) : ""}
+        {onRescan ? (
+          <button type="button" className="axv-drawer-locbtn" onClick={onRescan} style={{ marginLeft: 8 }}>
+            {tr("重扫", "Re-scan")}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="axv-drawer-list axv-plt-wrap">
+      {/* 头部统计条 */}
+      <div className="axv-plt-head">
+        <span className="axv-plt-title">{tr("项目整体检查", "Whole-project check")}</span>
+        <span className="axv-plt-stat">
+          {tr("已扫 {n} 个文件", "{n} files scanned").replace("{n}", String(data.scannedFiles))}
+          {" · "}
+          <span className={errCount ? "axv-plt-err" : ""}>{tr("{e} 个错误 · {w} 个警告", "{e} error(s) · {w} warning(s)").replace("{e}", String(errCount)).replace("{w}", String(warnCount))}</span>
+        </span>
+        {onRescan ? (
+          <button type="button" className="axv-drawer-locbtn" onClick={onRescan}>
+            {tr("重扫", "Re-scan")}
+          </button>
+        ) : null}
+      </div>
+      {data.truncated ? (
+        <div className="axv-drawer-empty axv-plt-trunc">
+          {tr("仅前 {n} 个文件（项目较大已截断）", "Only first {n} files (large project, truncated)").replace("{n}", String(data.scannedFiles))}
+        </div>
+      ) : null}
+      {/* 按文件分组 */}
+      {groups.length === 0 ? (
+        <div className="axv-drawer-empty">{tr("drawer.none", "当前没有检测到问题")}</div>
+      ) : (
+        groups.map((g) => {
+          const isCur = g.file === currentFileRel;
+          return (
+            <details key={g.file} className="axv-plt-group" open={isCur}>
+              <summary>
+                <span className="axv-plt-dot" data-level={g.items[0]?.level ?? ""} aria-hidden="true" />
+                <span className="axv-plt-file">{g.file}{isCur ? "  " + tr("当前文件", "Current file") : ""}</span>
+                <span className="axv-plt-count">{g.items.length}</span>
+              </summary>
+              <ul className="axv-drawer-list" role="list">
+                {g.items.map((it, k) => (
+                  <li key={k}>
+                    <button
+                      className="axv-drawer-item"
+                      onClick={() => {
+                        onGotoFileLine?.(g.file, it.line);
+                      }}
+                      title={tr("drawer.log.locrow.hint", "点击打开文件并跳到该行")}
+                    >
+                      <span className="axv-drawer-line">L{it.line}</span>
+                      <span className={"axv-drawer-msg" + (it.level === "error" ? " axv-plt-msg-err" : "")}>{it.message}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+export function ProblemsDrawer({ problems, onGotoLine, projectLints, currentFileRel, onRescan, buildLogs, onGotoFileLine, runtimeLogs, onClearRuntimeLog, statusSlot, insetLeft, insetRight, tr, forceView, onOpenChange, hideOnKeyboard }: ProblemsDrawerProps) {
   const [open, setOpenRaw] = useState(false);
   // M256：包装 setter，同步通知父组件（手机端要调代码区高度避免被遮）
   const setOpen = (next: boolean | ((o: boolean) => boolean)) => {
@@ -143,7 +254,10 @@ export function ProblemsDrawer({ problems, onGotoLine, buildLogs, onGotoFileLine
     }
   }, [forceView]);
 
-  const n = problems.length;
+  // M525：项目检查有结果时，红点数改为全项目问题总数（当前文件没错但项目里还有错时不隐藏）
+  const n = projectLints && !projectLints.scanning
+    ? projectLints.byFile.reduce((a, g) => a + g.items.length, 0)
+    : problems.length;
   const insetStyle =
     insetLeft === undefined && insetRight === undefined
       ? undefined
@@ -324,7 +438,16 @@ export function ProblemsDrawer({ problems, onGotoLine, buildLogs, onGotoFileLine
               );
             })()
           ) : tab === "problems" ? (
-            n === 0 ? (
+            projectLints ? (
+              /* M525：项目整体检查——按文件折叠，点一下跳文件+行；正在扫时显示进度 */
+              <ProjectLintsBody
+                data={projectLints}
+                currentFileRel={currentFileRel}
+                onGotoFileLine={onGotoFileLine}
+                onRescan={onRescan}
+                tr={tr}
+              />
+            ) : n === 0 ? (
               <div className="axv-drawer-empty">{tr("drawer.none", "当前没有检测到问题")}</div>
             ) : (
               <ul className="axv-drawer-list" role="list">

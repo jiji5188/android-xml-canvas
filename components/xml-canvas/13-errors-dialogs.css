@@ -1000,3 +1000,72 @@
   white-space: nowrap;
   flex: 1 1 auto;
 }
+
+/* M525：项目整体检查（问题 tab）——头部统计条 + 按文件折叠分组 */
+.axv-plt-wrap { display: block; max-height: none; }
+.axv-plt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 8px;
+  font-size: 12px;
+  color: var(--axv-ink2, #555);
+  flex-wrap: wrap;
+}
+.axv-plt-title { font-weight: 700; color: var(--axv-ink, #222); }
+.axv-plt-stat { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.axv-plt-err { color: var(--axv-err, #d32f2f); font-weight: 600; }
+.axv-plt-trunc { padding: 0 10px 6px; color: var(--axv-warn, #b26a00); }
+.axv-plt-group {
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+.axv-plt-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+  user-select: none;
+}
+.axv-plt-group > summary::-webkit-details-marker { display: none; }
+.axv-plt-group > summary:hover { background: var(--axv-primary-soft, rgba(103, 80, 164, 0.08)); }
+.axv-plt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--axv-warn, #e6a700);
+}
+.axv-plt-dot[data-level="error"] { background: var(--axv-err, #d32f2f); }
+.axv-plt-file {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl; /* 长路径头部截断，保住尾段文件名 */
+  text-align: left;
+  font-family: var(--axv-mono, ui-monospace, monospace);
+}
+.axv-plt-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--axv-ink2, #666);
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 9px;
+  padding: 1px 7px;
+}
+.axv-plt-msg-err { color: var(--axv-err, #d32f2f); }
+.axv-drawer-locbtn {
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: transparent;
+  color: var(--axv-ink, #333);
+  border-radius: 6px;
+  padding: 2px 10px;
+  font-size: 11px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.axv-drawer-locbtn:hover { background: var(--axv-primary-soft, rgba(103, 80, 164, 0.1)); }

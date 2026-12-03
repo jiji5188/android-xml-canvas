@@ -257,6 +257,7 @@ import { useResEditors } from "./use-res-editors";
 import { useLastFileRestore } from "./use-last-file-restore";
 import { useSelectionOps } from "./use-selection-ops";
 import { useLints } from "./use-lints";
+import { useProjectLints, toDrawerPayload } from "./use-project-lints";
 import { useCanvasOps } from "./use-canvas-ops";
 import { useCanvasRender } from "./use-canvas-render";
 import { useInspector } from "./use-inspector";
@@ -1169,7 +1170,7 @@ const allDrawableNames = useMemo(() => {
     /** M138/M177/M202/M366：代码视图结构检查域（lintSrc + resEnv + lints + lintErrCount +
    *  onCodeCursorLine + doFixOne）→ components/use-lints.ts（延迟 Proxy 避开 fromCodeRef TDZ） */
   const {
-    lintSrc, setLintSrc, lints, lintErrCount, onCodeCursorLine, doFixOne,
+    lintSrc, setLintSrc, lints, lintErrCount, onCodeCursorLine, doFixOne, javaResEnv, xmlResEnv: projXmlResEnv,
   } = useLints(() => ({
     xml, resExtras, parsedXml, flushXml, currentXml, setXmlAndTrackRef,
     generatedDrawables, sampleValues, resFullReady,
@@ -1183,7 +1184,7 @@ const allDrawableNames = useMemo(() => {
   const { doFormat, doFixAll } = useFormatFix(() => ({
     flushXml, currentXml, openRel, editorTheme, setXmlAndTrack, lints, setExportNote,
   }));
-
+  const projectLints = useProjectLints(aiFileIo, projectRev, { javaResEnv, xmlResEnv: projXmlResEnv, knownMethods: projMethods }); // M525 项目整体检查
     /** M366 step17：ConstraintLayout 约束编辑域（autoNotes/commitMany/onConstraintDraw/runAutoConstrain/clearConstraints）
    *  → components/use-constraint.ts */
   const {
@@ -1833,10 +1834,9 @@ const allDrawableNames = useMemo(() => {
 
       {/* M185：通用底部抽屉（ROADMAP L0.5-22）：Problems 先接现有 lints，M188b 构建日志 */}
       <ProblemsDrawer
-        problems={(lints ?? []).map((l) => ({ line: l.line ?? 1, msg: l.message }))}
-        onGotoLine={(ln) => gotoLine(ln)}
-        buildLogs={buildLogs}
-        onGotoFileLine={openBuildErrFile}
+        problems={(lints ?? []).map((l) => ({ line: l.line ?? 1, msg: l.message }))} onGotoLine={(ln) => gotoLine(ln)}
+        projectLints={toDrawerPayload(projectLints)} currentFileRel={openRel || saveOrigin?.name || null} onRescan={projectLints.rescanNow}
+        buildLogs={buildLogs}        onGotoFileLine={openBuildErrFile}
         runtimeLogs={runtimeLogs}
         onClearRuntimeLog={clearRuntimeLogsCb}
         forceView={apkForceView}

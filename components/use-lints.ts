@@ -68,6 +68,10 @@ export interface LintsResult {
   lintErrCount: number;
   onCodeCursorLine: (line: number) => void;
   doFixOne: (iss: LintIssue) => void;
+  /** M525：项目检查复用（Java R 表） */
+  javaResEnv: JavaResEnv;
+  /** M525：项目检查复用（XML 资源清单） */
+  xmlResEnv: XmlResEnv;
 }
 
 export function useLints(getDeps: () => LintsDeps): LintsResult {
@@ -262,5 +266,5 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
     [D],
   );
 
-  return { lintSrc, setLintSrc, lints, lintErrCount, onCodeCursorLine, doFixOne };
+  return { lintSrc, setLintSrc, lints, lintErrCount, onCodeCursorLine, doFixOne, javaResEnv, xmlResEnv };
 }

@@ -32,7 +32,13 @@ describe("M513 原生选区识别（源码护栏）", () => {
   it("M535：触摸长按等原生选区（SEL_MENU_SELECTION_WAIT_MS 有界等待），桌面右键不等待", () => {
     expect(SRC).toContain("SEL_MENU_SELECTION_WAIT_MS");
     expect(SRC).toContain("if (!coarsePointer) {");
-    expect(SRC).toContain("else openCtxMenu(p.x, p.y);");
+  });
+
+  it("M538：长按有选中文字才弹；等到超时仍无选区 → 不弹菜单", () => {
+    expect(SRC).toContain("// M538：长按/右键只认「有选中文字」");
+    expect(SRC).not.toContain("else openCtxMenu(p.x, p.y);");
+    expect(SRC).toContain("ctxMenuOpenedAt");
+    expect(SRC).toContain("ctxSelTextRef");
   });
 
   it("复制/剪切优先原生桥，剪切能处理纯原生选区", () => {

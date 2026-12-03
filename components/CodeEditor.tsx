@@ -777,6 +777,13 @@ export function CodeEditor({
   }, []);
   /** M437：菜单面板 DOM，用于判断点击是否在面板外（点外面要关掉菜单） */
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  /** M538：菜单刚弹出的时间——长按后 selectionchange 会再发几次，不能立刻把自己关掉（闪一下问题） */
+  const ctxMenuOpenedAt = useRef(0);
+  /** M538：菜单弹出时拍的选区快照（安卓长按后 WebView 可能把原生选区清掉，复制/剪切靠它保底） */
+  const ctxSelTextRef = useRef("");
+  useEffect(() => {
+    if (ctxMenu) ctxMenuOpenedAt.current = Date.now();
+  }, [ctxMenu]);
   /** M535：CM 无选区时取「原生选区」在文档里的范围（安卓长按），换算失败返回 null */
   const visibleNativeSelRange = (view: EditorView): { from: number; to: number } | null => {
     const g = typeof window !== "undefined" ? window.getSelection() : null;
@@ -862,7 +869,7 @@ export function CodeEditor({
   }, []);
 
   const ctxCopy = useCallback(async () => {
-    const text = selectionText();
+    const text = selectionText() || ctxSelTextRef.current;
     if (!text) {
       closeCtxMenu();
       return;
@@ -879,7 +886,7 @@ export function CodeEditor({
   }, [selectionText, closeCtxMenu]);
 
   const ctxCut = useCallback(async () => {
-    const text = selectionText();
+    const text = selectionText() || ctxSelTextRef.current;
     const v = viewRef.current;
     if (!text || !v) {
       closeCtxMenu();
@@ -1010,6 +1017,8 @@ export function CodeEditor({
       if (!body) return;
       const selText = selectionText();
       const hasSel = !!selText;
+      // M538：拍快照——菜单开着期间若安卓把原生选区清掉，复制/剪切仍能拿到原文
+      if (hasSel) ctxSelTextRef.current = selText;
       const items: { key: string; icon: string; label: string; run: () => void }[] = [];
       if (hasSel) items.push({ key: "copy", icon: "content_copy", label: tt("复制"), run: ctxCopy });
       if (hasSel) items.push({ key: "cut", icon: "content_cut", label: tt("剪切"), run: ctxCut });
@@ -1172,15 +1181,20 @@ export function CodeEditor({
       const s = window.getSelection();
       if (!s || s.rangeCount === 0 || s.isCollapsed) {
         // 选区清空（点空白/移动光标）→ 收起菜单，长按挂起一并作废
+        // M538：刚弹出的 500ms 内不关——安卓长按后 WebView 会重置原生选区（isCollapsed）把菜单闪没
+        if (Date.now() - ctxMenuOpenedAt.current > 500 && ctxMenuRef.current) {
+          closeCtxMenuRef.current();
+        }
         clearWait();
-        if (ctxMenuRef.current) closeCtxMenuRef.current();
         return;
       }
       const node = s.getRangeAt(0).commonAncestorContainer;
       const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
       if (!el || !host.contains(el)) return; // 选区在别处，不管
       // 选区变了 → 已打开的菜单先隐藏（拖手柄/改选区时别挡视线）
-      if (shouldHideMenuOnSelChange({ menuOpen: ctxMenuRef.current !== null, suppressed: false })) {
+      // M538：刚弹出的 500ms 内不关——安卓长按后选区会再变几次，会把刚弹的菜单闪没
+      if (Date.now() - ctxMenuOpenedAt.current > 500 &&
+        shouldHideMenuOnSelChange({ menuOpen: ctxMenuRef.current !== null, suppressed: false })) {
         closeCtxMenuRef.current();
       }
       // 长按时选区晚到 → 此刻补弹（选区一出现就弹，不再等稳定）
@@ -1194,6 +1208,7 @@ export function CodeEditor({
       e.preventDefault();
       const x = e.clientX;
       const y = e.clientY;
+      // M538：长按/右键只认「有选中文字」——有 → 弹菜单；没有 → 不弹（等一小会让原生选区就绪）
       if (hasSelNow()) {
         openCtxMenuAtSelection({ x, y });
         return;
@@ -1203,7 +1218,7 @@ export function CodeEditor({
         openCtxMenu(x, y);
         return;
       }
-      // 触摸长按：原生选区可能晚一两帧 → 挂起等一次 selectionchange，超时再给通用菜单
+      // 触摸长按：原生选区可能晚一两帧 → 有界等待；等到还没有 → 不显示菜单
       clearWait();
       pendingCtx = { x, y };
       waitTimer = window.setTimeout(() => {
@@ -1212,7 +1227,7 @@ export function CodeEditor({
         pendingCtx = null;
         if (!p) return;
         if (hasSelNow()) openCtxMenuAtSelection({ x: p.x, y: p.y });
-        else openCtxMenu(p.x, p.y);
+        // 仍无选区 → 不弹（M538：用户要求只有选中文字才显示菜单）
       }, SEL_MENU_SELECTION_WAIT_MS);
     };
     openSelMenuRef.current = (p) => openCtxMenuAtSelection(p);

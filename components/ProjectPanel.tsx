@@ -1670,7 +1670,7 @@ export function ProjectPanel(p: ProjectPanelProps) {
                     rev={p.projectRev}
                     currentFileName={p.currentFileName}
                     currentRel={p.currentRel ?? null}
-                    rootLabel={p.projectName || "项目"}
+                    rootLabel={p.projectName || tt("项目")}
                     onOpenEntry={p.onOpenEntry}
                     extras={p.resExtras}
                     onOpenDrawable={p.onOpenDrawable}

@@ -765,6 +765,8 @@ export function CodeEditor({
     (typeof navigator !== "undefined" && (navigator.maxTouchPoints ?? 0) > 0);
   /** M535：点选区弹菜单（domEventHandlers 只建一次，走 ref 拿最新实现） */
   const openSelMenuRef = useRef<((p: { x: number; y: number }) => void) | null>(null);
+  /** M548：通用菜单（无选中：粘贴/全选/查找）入口 ref——光标手柄点击用 */
+  const openMenuRef = useRef<((p: { x: number; y: number }) => void) | null>(null);
   /** M471：粘贴失败提示（拿不到剪贴板内容时，不静默） */
   const [pasteNote, setPasteNote] = useState<string | null>(null);
   const pasteNoteTimer = useRef<number | null>(null);
@@ -869,6 +871,20 @@ export function CodeEditor({
       /* 老 WebView 不支持就退化为原行为 */
     }
   }, []);
+  /** M548：无选中时，点是否落在「光标手柄」上——Android 光标下方的水滴形手柄（~48px），
+   *  点击它应当弹通用菜单（粘贴/全选/查找），而不是只移光标 */
+  const caretHandleAt = (view: EditorView, x: number, y: number): boolean => {
+    try {
+      const head = view.state.selection.main.head;
+      const c = view.coordsAtPos(head);
+      if (!c) return false;
+      const xl = c.left - 36;
+      const xr = Math.max(c.right, c.left) + 36;
+      return x >= xl && x <= xr && y >= c.bottom - 6 && y <= c.bottom + 56;
+    } catch {
+      return false;
+    }
+  };
 
   const closeCtxMenu = useCallback(() => {
     setCtxMenu(null);
@@ -1370,16 +1386,23 @@ export function CodeEditor({
         pendingCtx = null;
         if (!p) return;
         if (selRangeAtPoint(p.x, p.y)) openCtxMenuAtSelection({ x: p.x, y: p.y });
+        // M548：等完仍无选区，但点落在光标手柄上 → 弹通用菜单（粘贴/全选/查找）
+        else {
+          const v2 = viewRef.current;
+          if (v2 && caretHandleAt(v2, p.x, p.y)) openCtxMenu(p.x, p.y);
+        }
         // 仍无选区 → 不弹（M538：用户要求只有选中文字才显示菜单）
       }, SEL_MENU_SELECTION_WAIT_MS);
     };
     openSelMenuRef.current = (p) => openCtxMenuAtSelection(p);
+    openMenuRef.current = (p) => openCtxMenu(p.x, p.y);
     host.addEventListener("contextmenu", onCtx);
     document.addEventListener("selectionchange", onSelChange);
     return () => {
       host.removeEventListener("contextmenu", onCtx);
       document.removeEventListener("selectionchange", onSelChange);
       openSelMenuRef.current = null;
+      openMenuRef.current = null;
       clearWait();
     };
   }, [openCtxMenu, openCtxMenuAtSelection, nativeSelection, coarsePointer]);
@@ -1525,6 +1548,13 @@ export function CodeEditor({
       if (v && pt) {
         const r = resolveSelRangeRef.current?.(v);
         if (r && pointHitsSelRef.current?.(v, pt.clientX, pt.clientY, r, 40)) return; // 点选区/手柄内 → 走菜单，不弹键盘
+        // M548：点光标手柄 → 弹通用菜单（粘贴/全选/查找），不弹键盘
+        //  preventDefault 同时压掉随后的合成 mousedown，避免菜单弹两次
+        if (!r && caretHandleAt(v, pt.clientX, pt.clientY)) {
+          if (e.cancelable) e.preventDefault();
+          openMenuRef.current?.({ x: pt.clientX, y: pt.clientY });
+          return;
+        }
       }
       if (isKbOpen()) return; // 已显示 → 忽略
       setImeOff(false);
@@ -1973,6 +2003,13 @@ export function CodeEditor({
               }
               // M545：点在选区外 → 清除选区记录（用户定义：点选区外=清除）
               lastSelRangeRef.current = null;
+              // M548：无选中时点「光标手柄」（光标下方的水滴处）→ 通用菜单（粘贴/全选/查找）
+              if (!range && caretHandleAt(view, e.clientX, e.clientY)) {
+                e.preventDefault();
+                view.focus();
+                openMenuRef.current?.({ x: e.clientX, y: e.clientY });
+                return true;
+              }
             }
             if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return false;
             const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });

@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
+
+describe("M548 无选中时光标手柄点击 → 通用菜单（粘贴/全选/查找）", () => {
+  it("caretHandleAt 判定：光标下方水滴带（x ±36，y bottom-6 ~ bottom+56）", () => {
+    expect(SRC).toContain("const caretHandleAt = (view: EditorView, x: number, y: number): boolean =>");
+    expect(SRC).toContain("y >= c.bottom - 6 && y <= c.bottom + 56");
+  });
+
+  it("mousedown：无选区且点光标手柄 → 通用菜单", () => {
+    expect(SRC).toContain("if (!range && caretHandleAt(view, e.clientX, e.clientY)) {");
+    expect(SRC).toContain("openMenuRef.current?.({ x: e.clientX, y: e.clientY });");
+  });
+
+  it("touchend：点光标手柄弹菜单并压掉合成 mousedown（不重复弹）", () => {
+    expect(SRC).toContain("if (!r && caretHandleAt(v, pt.clientX, pt.clientY)) {");
+    expect(SRC).toContain("openMenuRef.current?.({ x: pt.clientX, y: pt.clientY });");
+  });
+
+  it("长按等完仍无选区且点在光标手柄 → 通用菜单（不破坏长按选词）", () => {
+    expect(SRC).toContain("if (v2 && caretHandleAt(v2, p.x, p.y)) openCtxMenu(p.x, p.y);");
+  });
+
+  it("openMenuRef 已挂载与清理", () => {
+    expect(SRC).toContain("openMenuRef.current = (p) => openCtxMenu(p.x, p.y);");
+    expect(SRC).toContain("openMenuRef.current = null;");
+  });
+});

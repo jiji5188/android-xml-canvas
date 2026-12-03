@@ -794,8 +794,8 @@ public class BuildApkHelper {
             if (fixed > 0) log.append("[M505] AppCompat 主题守卫：共修 ").append(fixed).append(" 处\n");
 
             // M523：AppCompat 主题下锁定按钮/状态栏，防止 material AAR overlay 盖成 MaterialButton 风格
-            // 只针对 newParent 是 Theme.AppCompat.*（非 MaterialComponents）时，注入缺失的样式 item
-            if (newParent.startsWith("Theme.AppCompat")) {
+            // 按实际 style 块的 parent 判断（不看 newParent），只有 parent 含 Theme.AppCompat 才锁
+            if (true) {
                 int pinned = 0;
                 for (java.io.File v : vals) {
                     if (!v.isDirectory() || !v.getName().startsWith("values")) continue;
@@ -909,7 +909,8 @@ public class BuildApkHelper {
         int closeIdx = xml.indexOf("</style>", i);
         if (closeIdx < 0) return xml;
         String block = xml.substring(openStart, closeIdx + "</style>".length());
-        // parent 是 MaterialComponents → 不用锁（Material 主题下 MaterialButton 就是正确的默认）
+        // 只锁 AppCompat 主题；MaterialComponents 主题下 MaterialButton 就是正确默认
+        if (!block.contains("Theme.AppCompat")) return xml;
         if (block.contains("Theme.MaterialComponents")) return xml;
         StringBuilder insert = new StringBuilder();
         if (!block.contains("materialButtonStyle")) {
@@ -919,8 +920,6 @@ public class BuildApkHelper {
             insert.append("        <item name=\"android:statusBarColor\">?attr/colorPrimaryDark</item>\n");
         }
         if (insert.length() == 0) return xml;
-        // 插入到 </style> 前
-        int insertAt = xml.indexOf(insert.toString().length() > 0 ? "</style>" : "", closeIdx);
         return xml.substring(0, closeIdx) + insert + xml.substring(closeIdx);
     }
 

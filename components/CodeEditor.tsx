@@ -783,7 +783,9 @@ export function CodeEditor({
   const ctxSelTextRef = useRef("");
   /** M540：最后一次有效的选中范围（文档位置）——拖动选择手柄（左/右耳）时 CM 不知道选区，
    *  而 WebView 可能在拖完把原生选区重置为 collapsed；点按判断时用这条记忆保底（文档一变就作废） */
-  const lastSelRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const lastSelRangeRef = useRef<{ from: number; to: number; at: number } | null>(null);
+  /** M542：统一解析「当前选区」（CM → 原生 → 记忆）——长按/点按判断都走它 */
+  const resolveSelRangeRef = useRef<((view: EditorView) => { from: number; to: number } | null) | null>(null);
   useEffect(() => {
     if (ctxMenu) ctxMenuOpenedAt.current = Date.now();
   }, [ctxMenu]);
@@ -799,6 +801,18 @@ export function CodeEditor({
       if (from >= 0 && to >= 0 && from !== to) return { from, to };
     } catch {
       /* 选区边界超出编辑器范围 */
+    }
+    return null;
+  };
+  // M542：统一解析当前选区（CM → 原生 → 记忆，记忆 60s 内有效）——长按/点按共用
+  resolveSelRangeRef.current = (view) => {
+    const cmSel = view.state.selection.main;
+    if (!cmSel.empty) return { from: cmSel.from, to: cmSel.to };
+    const nv = visibleNativeSelRange(view);
+    if (nv) return nv;
+    const mem = lastSelRangeRef.current;
+    if (mem && Date.now() - mem.at < 60000 && mem.to <= view.state.doc.length) {
+      return { from: mem.from, to: mem.to };
     }
     return null;
   };
@@ -1170,11 +1184,24 @@ export function CodeEditor({
         waitTimer = null;
       }
     };
-    /** M513：有没有选区要同时看 CM 与原生选区（Android 长按只有后者） */
+    /** M513：有没有选区要同时看 CM 与原生选区（Android 长按只有后者）
+     *  M542：加上「选区记忆」——拖动左/右耳后 WebView 重置原生选区也还能判断有选中 */
     function hasSelNow(): boolean {
       const v = viewRef.current;
-      if (v && !v.state.selection.main.empty) return true;
-      return !!nativeSelection().text;
+      if (!v) return !!nativeSelection().text;
+      return resolveSelRangeRef.current?.(v) !== null;
+    }
+    /** M542：在当前触发点（x,y）是否应该走「已选中文字」路线：
+     *   有活选区（CM/原生）→ 是；只有记忆 → 要求这个点落在记忆的选区内（避免长按远处误弹） */
+    function selRangeAtPoint(x: number, y: number): boolean {
+      if (!hasSelNow()) return false;
+      const v = viewRef.current;
+      if (!v) return false;
+      if (!v.state.selection.main.empty || nativeSelection().text) return true;
+      const r = resolveSelRangeRef.current?.(v);
+      if (!r) return false;
+      const pos = v.posAtCoords({ x, y });
+      return pos != null && isPosInSelection(pos, r.from, r.to);
     }
     const onSelChange = () => {
       if (selMenuSuppressed.current) {
@@ -1202,7 +1229,7 @@ export function CodeEditor({
           const f0 = v0.posAtDOM(r0.startContainer, r0.startOffset);
           const t0 = v0.posAtDOM(r0.endContainer, r0.endOffset);
           if (f0 !== t0) {
-            lastSelRangeRef.current = { from: Math.min(f0, t0), to: Math.max(f0, t0) };
+            lastSelRangeRef.current = { from: Math.min(f0, t0), to: Math.max(f0, t0), at: Date.now() };
           }
         } catch {
           /* 选区边界落在编辑器外，忽略 */
@@ -1226,7 +1253,8 @@ export function CodeEditor({
       const x = e.clientX;
       const y = e.clientY;
       // M538：长按/右键只认「有选中文字」——有 → 弹菜单；没有 → 不弹（等一小会让原生选区就绪）
-      if (hasSelNow()) {
+      // M542：先看这个点是不是在「已选中的文字」里（含拖手柄后的选区记忆）→ 是就走选中路线
+      if (selRangeAtPoint(x, y)) {
         openCtxMenuAtSelection({ x, y });
         return;
       }
@@ -1243,7 +1271,7 @@ export function CodeEditor({
         const p = pendingCtx;
         pendingCtx = null;
         if (!p) return;
-        if (hasSelNow()) openCtxMenuAtSelection({ x: p.x, y: p.y });
+        if (selRangeAtPoint(p.x, p.y)) openCtxMenuAtSelection({ x: p.x, y: p.y });
         // 仍无选区 → 不弹（M538：用户要求只有选中文字才显示菜单）
       }, SEL_MENU_SELECTION_WAIT_MS);
     };
@@ -1733,7 +1761,7 @@ export function CodeEditor({
             onCursorLineRef.current?.(u.state.doc.lineAt(head).number);
             // M540：CM 选区有内容就记下范围（无选区/文档变更则作废）
             const m = u.state.selection.main;
-            lastSelRangeRef.current = m.empty ? null : { from: m.from, to: m.to };
+            lastSelRangeRef.current = m.empty ? null : { from: m.from, to: m.to, at: Date.now() };
           }
           // M45:光标/内容变了重算候选(防抖)
           if (u.docChanged || u.selectionSet) scheduleSuggest();
@@ -1751,13 +1779,8 @@ export function CodeEditor({
             // M535：触摸设备点「已选中的文字」→ 弹菜单（选区是 CM 的或原生选区；点选区内是显式动作，
             // 不是自动弹——平时选完不弹，只有用户再点一次选区才弹）
             if (coarsePointer && e.button === 0 && !e.ctrlKey && !e.metaKey && openSelMenuRef.current) {
-              const cmSel = view.state.selection.main;
-              // M540：CM 不知道 → 原生选区；原生也被 WebView 清了 → 用最后一次记住的选区范围
-              const remembered = lastSelRangeRef.current;
-              const range = !cmSel.empty
-                ? { from: cmSel.from, to: cmSel.to }
-                : visibleNativeSelRange(view) ??
-                  (remembered && remembered.to <= view.state.doc.length ? remembered : null);
+              // M542：CM → 原生 → 记忆，三级统一解析（拖动选择手柄后每次都知道有没有选中文字）
+              const range = resolveSelRangeRef.current?.(view) ?? null;
               if (range) {
                 const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
                 if (isPosInSelection(pos, range.from, range.to)) {

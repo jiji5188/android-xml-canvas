@@ -107,9 +107,9 @@ describe("M540 拖动选择手柄后的选区记忆", () => {
     expect(SRC).toContain("v0.posAtDOM(r0.startContainer, r0.startOffset)");
   });
 
-  it("点按判断的选区优先级：CM → 原生 → 记忆", () => {
-    expect(SRC).toContain("visibleNativeSelRange(view) ??");
-    expect(SRC).toContain("remembered.to <= view.state.doc.length");
+  it("点按判断的选区优先级：CM → 原生 → 记忆（M542 统一 resolver）", () => {
+    expect(SRC).toContain("resolveSelRangeRef.current?.(view)");
+    expect(SRC).toContain("mem.to <= view.state.doc.length");
   });
 
   it("文档变更后记忆作废（位置会漂）", () => {

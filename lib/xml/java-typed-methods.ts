@@ -28,6 +28,8 @@ export interface FindTypedOpts {
   currentType?: string;
   /** isKotlin（.kt 的 this/变量解析略有差异） */
   isKotlin?: boolean;
+  /** M529：全局方法名集合（任何类的真实方法）——名字在就绝不报（真方法就算类型解析/词库缺漏也放过） */
+  hasAnywhere?: (name: string) => boolean;
 }
 
 /** 编辑距离 ≤ max 时返回最近的候选，否则 null（大小写不敏感 + 动词首字母不同不配） */
@@ -87,7 +89,7 @@ function receiverOf(before: string): string {
 }
 
 export function findMethodTyposTyped(maskedCode: string, opts: FindTypedOpts): TypedMethodTypo[] {
-  const { resolveMethodsFor, currentType, isKotlin } = opts;
+  const { resolveMethodsFor, currentType, isKotlin, hasAnywhere } = opts;
   const docs: DocSymbolTypes = extractDocSymbolTypes(maskedCode, !!isKotlin);
   const out: TypedMethodTypo[] = [];
   const seen = new Set<string>(); // `${name}@${type}`
@@ -116,10 +118,12 @@ export function findMethodTyposTyped(maskedCode: string, opts: FindTypedOpts): T
       const recv = m[1];
       const name = m[2];
       if (name.length <= 3) continue;
+      // M529：`super.xxx(` 一律不判 —— 都是父类 override 调用，拼错根本编不过，报了只会误伤
+      if (recv === "super") continue;
       // 方法名起点：整段匹配里第 2 个捕获（m[0].indexOf(name) 从匹配尾找名字）
       const nameStart = m.index + m[0].length - (name.length + (m[0].endsWith("(") ? 1 : 0));
       const type = typeOf(recv);
-      const verdict = decide(name, type, resolveMethodsFor);
+      const verdict = decide(name, type, resolveMethodsFor, hasAnywhere);
       if (verdict && !seen.has(name + "@" + type)) {
         seen.add(name + "@" + type);
         out.push({ line: i + 1, col: nameStart + 1, name, type: type || "?", suggestion: verdict });
@@ -133,7 +137,7 @@ export function findMethodTyposTyped(maskedCode: string, opts: FindTypedOpts): T
         if (!BARE_VERB.test(name)) continue;
         if (name.length <= 3) continue;
         const nameStart = m.index === 0 ? 0 : m.index + 1;
-        const verdict = decide(name, currentType, resolveMethodsFor);
+        const verdict = decide(name, currentType, resolveMethodsFor, hasAnywhere);
         if (verdict && !seen.has(name + "@" + currentType)) {
           seen.add(name + "@" + currentType);
           out.push({ line: i + 1, col: nameStart + 1, name, type: currentType, suggestion: verdict });
@@ -149,8 +153,11 @@ function decide(
   name: string,
   type: string | undefined,
   resolveMethodsFor: (t: string) => Set<string> | undefined,
+  hasAnywhere?: (name: string) => boolean,
 ): string | null {
   if (!type) return null;
+  // M529：名字在任何类里都是真方法（项目自己声明的也算）→ 绝不报（防词库/类型解析缺漏导致误伤）
+  if (hasAnywhere && hasAnywhere(name)) return null;
   const set = resolveMethodsFor(type);
   if (!set || set.size === 0) return null; // 该类型方法集查不到 → 不猜
   if (set.has(name)) return null;

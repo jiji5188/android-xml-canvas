@@ -154,6 +154,7 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
   // ②SDK 词库：loadSdkLexicon（懒加载，sdk-api-index.json 含父类链 s 字段，resolveClassMethods 可跨到 SDK 祖先）
   // ③合并 → methodResolver(type) = resolveClassMethods(merged, type)；类型查不到 = undefined（不报）
   let methodResolver: ((t: string) => Set<string> | undefined) | undefined;
+  let methodExistsAnywhere: ((name: string) => boolean) | undefined;
   const projLex: Lexicon = buildLexicon(
     javaFiles.map((f) => ({ rel: f.rel, text: f.text, lang: /\.kts?$/i.test(f.rel) ? "kotlin" as const : "java" as const })),
   );
@@ -170,6 +171,8 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
       cache.set(t, set);
       return set;
     };
+    // M529：全局真方法名保险 —— 名字在任何类（含项目自己声明的）出现过就绝不报拼写错
+    methodExistsAnywhere = (n: string) => merged.allMethodNames.has(n);
   }
 
   // ---- 跑检查（分批 idle + 进度 + 可取消）----
@@ -200,7 +203,7 @@ export async function lintProject(io: AiFileIo | null | undefined, opts: Project
       const j = lintJava(f.text, {
         ...javaOpts,
         isKotlin: isKt,
-        ...(methodResolver ? { methodResolver, currentType: primaryClassName(f.text) } : {}),
+        ...(methodResolver ? { methodResolver, currentType: primaryClassName(f.text), methodExistsAnywhere } : {}),
       });
       for (const it of j) {
         if (it.sev === "error" || it.sev === "warn") {

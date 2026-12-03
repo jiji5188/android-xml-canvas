@@ -173,6 +173,14 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [D.lexRev]);
 
+  /** M529：全局真方法名保险 —— 名字在任何类（含项目自己声明的）出现过就绝不报拼写错 */
+  const methodExistsAnywhere = useMemo(() => {
+    const lex = D.lexRef?.current;
+    if (!lex || lex.allMethodNames.size === 0) return undefined;
+    return (n: string) => lex.allMethodNames.has(n);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [D.lexRev]);
+
   /** 代码视图的结构检查（带行号，标红用） */
   const lints = useMemo(() => {
     try {
@@ -204,7 +212,7 @@ export function useLints(getDeps: () => LintsDeps): LintsResult {
           // M352：项目词库里的类名（同包类/项目类）—— 用了但不 import 不该报「缺 import」/「未知符号」
           allowNames: (D.lexRef.current ? [...D.lexRef.current.classes.values()].map((c) => c.name) : []),
           // M528b：单文件也走「按接收者类型判」——只有项目扫描走类型判定不够，编辑器即时检查要一致
-          ...(methodResolver ? { methodResolver, currentType: primaryClassName(lintSrc) } : {}),
+          ...(methodResolver ? { methodResolver, currentType: primaryClassName(lintSrc), methodExistsAnywhere } : {}),
         }).map((j: any) => ({
           line: j.line,
           level: j.sev,

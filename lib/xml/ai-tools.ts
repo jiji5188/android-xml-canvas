@@ -355,6 +355,7 @@ export async function runTool(call: AiToolCall, io: AiFileIo): Promise<string> {
     const ids = isKotlin ? undefined : await collectIds(io);
     // M528b：按接收者类型判方法（SDK 词库有内置缓存，代价小）；查不到类型不猜，避免白名单误报
     let methodResolver: ((t: string) => Set<string> | undefined) | undefined;
+    let methodExistsAnywhere: ((name: string) => boolean) | undefined;
     const sdkLex = await loadSdkLexicon();
     if (sdkLex) {
       const cache = new Map<string, Set<string>>();
@@ -364,11 +365,12 @@ export async function runTool(call: AiToolCall, io: AiFileIo): Promise<string> {
         cache.set(t, set);
         return set;
       };
+      methodExistsAnywhere = (n: string) => sdkLex.allMethodNames.has(n);
     }
     const issues = lintJava(r.text, {
       isKotlin,
       ids: ids || undefined,
-      ...(methodResolver ? { methodResolver, currentType: primaryClassName(r.text) } : {}),
+      ...(methodResolver ? { methodResolver, currentType: primaryClassName(r.text), methodExistsAnywhere } : {}),
     });
     return formatJavaLint(issues, `${path} `);
   }

@@ -80,6 +80,9 @@ export interface JavaLintOpts {
    *  传了就走类型判定（类型查不到/方法集空 → 不报）；不传回退旧的全局白名单行为。
    *  返回 undefined = 该类型查不到（跳过）；返回 Set = 该类型可调用方法名（含继承）。 */
   methodResolver?: (type: string) => Set<string> | undefined;
+  /** M529：全局方法名集合（任何类的真实方法，含本项目自己声明的）——名字在就绝不报拼写错
+   *  （防类型解析/词库缺漏导致把真方法当拼错；宁漏报不误报） */
+  methodExistsAnywhere?: (name: string) => boolean;
   /** M528：当前文件主类简名（`this.` / 裸调用 归到它）；配合 methodResolver 用 */
   currentType?: string;
   /** M477b：项目 res 全量索引是否就绪。false = 资源集合可能只是部分数据，
@@ -589,13 +592,20 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
     for (let i = 0; i < lines.length; i++) {
       if (!/@Override\b/.test(lines[i])) continue;
       let j = i + 1;
-      while (j < lines.length && (!lines[j].trim() || lines[j].trim().startsWith("@"))) j++;
-      // M527：签名可能跨行（`public void foo(int a,` 下一行才有 `)`，或修饰词拆行）——向后多看 3 行找 `(`/类关键字
-      let ok = false;
-      for (let k = 0; k < 4 && j + k < lines.length; k++) {
+      // M529：跳过空行 / 注解行 / 注释行（注释夹在 @Override 和方法声明之间是合法的）
+      const isSkippable = (s: string) => {
+        const t = s.trim();
+        return !t || t.startsWith("@") || t.startsWith("//") || t.startsWith("/*") || t.startsWith("*");
+      };
+      while (j < lines.length && isSkippable(lines[j])) j++;
+      // M529：@Override 和方法声明写在同一行（`@Override public void foo() {`）——看本行注解后面的部分
+      const afterAnn = lines[i].slice(lines[i].indexOf("@Override") + "@Override".length);
+      let ok = /[()]/.test(afterAnn);
+      // 签名可能跨行（`public void foo(int a,` 下一行才有 `)`）——向后多看 6 行找 `(`/类关键字
+      for (let k = 0; k < 6 && j + k < lines.length && !ok; k++) {
         const L = lines[j + k];
         if (/[()]/.test(L) || /\b(class|interface|enum)\b/.test(L)) { ok = true; break; }
-        if (L.trim() && !L.trim().startsWith("@")) break; // 撞到实非注解/空的内容行 → 停
+        if (L.trim() && !L.trim().startsWith("@") && !L.trim().startsWith("//") && !L.trim().startsWith("*")) break; // 撞到实非注解/注释/空的内容行 → 停
       }
       if (!ok) {
         const at = lines[i].indexOf("@Override");
@@ -616,7 +626,7 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
   //    类型解析不出来一律不报（不再靠全局白名单猜）；无 resolver 回退旧行为（单文件/无词库场景）。
   if (!opts.isKotlin) {
     if (opts.methodResolver) {
-      for (const t of findMethodTyposTyped(masked.code, { resolveMethodsFor: opts.methodResolver, currentType: opts.currentType, isKotlin: !!opts.isKotlin })) {
+      for (const t of findMethodTyposTyped(masked.code, { resolveMethodsFor: opts.methodResolver, currentType: opts.currentType, isKotlin: !!opts.isKotlin, hasAnywhere: opts.methodExistsAnywhere })) {
         issues.push({
           line: t.line,
           col: t.col,

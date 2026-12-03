@@ -68,7 +68,7 @@ import { computeSuggest } from "@/lib/xml/keyword-suggest";
 import { computeJavaSuggest, JAVA_SYMBOLS, importForType, buildImportInsertMany } from "@/lib/xml/java-vocab";
 import { placeCtxMenu, estimateCtxMenuHeight } from "@/lib/xml/ctx-menu-position";
 import { computeBlockGuides, pickRenderedGuides } from "@/lib/xml/block-guides";
-import { zoomFromPinch, pointerDist, CODE_ZOOM_INIT } from "@/lib/xml/code-zoom";
+import { zoomFromPinch, CODE_ZOOM_INIT } from "@/lib/xml/code-zoom";
 import { buildJavaAcceptTemplate, LISTENER_SETTERS } from "@/lib/xml/java-templates";
 import { loadRecency, recordUsage } from "@/lib/xml/lex-recency";
 import { getLexStore, type Lexicon } from "@/lib/xml/lexicon";
@@ -1241,60 +1241,85 @@ export function CodeEditor({
     };
   }, [openCtxMenu, openCtxMenuAtSelection, nativeSelection, coarsePointer]);
 
-  /* M442：双指撒合缩放代码编辑框（只缩放编辑器内文字 fontSize，不影响页面框架）
-   * 监听 .axv-cm 上的 pointer 事件：两指按下记录起点距离 + 当前字号，移动时按比例算新字号，
-   * 写进 --axv-code-font-size（cmTheme / fontTheme 都用这个变量 → 文字缩放，布局不变）。
-   * 捏合中 preventDefault 避免页面滚动。 */
+  /* M442：双指捏合缩放代码编辑框（只缩放编辑器内文字 fontSize，不影响页面框架）
+   * M539：改用 touch 事件并与滚动手势解耦——滚动是原生行为，只能靠 touchmove 的
+   * preventDefault 拦（pointermove 拦不住）。两指先不判定，第一小段移动比「距离变化」
+   * 和「中点位移」：距离变化大 → 缩放（后续 preventDefault，滚不动）；中点位移大 → 滚动
+   * （全程不拦、不缩放）。 */
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const pointers = new Map<number, { x: number; y: number }>();
+    type Mode = "none" | "undecided" | "zoom" | "scroll";
+    let mode: Mode = "none";
     let startDist = 0;
     let startFont = CODE_ZOOM_INIT;
-    let pinching = false;
+    let startMid = { x: 0, y: 0 };
+
+    const dist = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const mid = (a: Touch, b: Touch) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
 
     const curFont = (): number => {
       const cs = getComputedStyle(host);
       const v = parseFloat(cs.getPropertyValue("--axv-code-font-size"));
       return v > 0 ? v : CODE_ZOOM_INIT;
     };
+    let raf = 0;
     const setFont = (px: number) => {
       host.style.setProperty("--axv-code-font-size", px + "px");
+      // 字号变了 CM 要重新测量（合并到一帧，避免每个 move 都测）
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        viewRef.current?.requestMeasure();
+      });
     };
 
-    const onDown = (e: PointerEvent) => {
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        startDist = pointerDist(a, b);
-        startFont = curFont();
-        pinching = startDist > 24; // 两指足够开才认撒合（避免误触）
-        e.preventDefault();
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) {
+        if (e.touches.length < 2) mode = "none";
+        return;
       }
+      const [a, b] = [e.touches[0], e.touches[1]];
+      startDist = dist(a, b);
+      startMid = mid(a, b);
+      startFont = curFont();
+      // 两指太近不算搵合（避免误触）
+      mode = startDist > 24 ? "undecided" : "none";
     };
-    const onMove = (e: PointerEvent) => {
-      if (!pointers.has(e.pointerId)) return;
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pinching && pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        const nd = pointerDist(a, b);
-        setFont(zoomFromPinch(startFont, startDist, nd));
-        e.preventDefault();
+    const onMove = (e: TouchEvent) => {
+      if (mode !== "undecided" && mode !== "zoom") return;
+      if (e.touches.length !== 2) return;
+      const [a, b] = [e.touches[0], e.touches[1]];
+      const nd = dist(a, b);
+      const m = mid(a, b);
+      const dDist = Math.abs(nd - startDist);
+      const dMid = Math.hypot(m.x - startMid.x, m.y - startMid.y);
+      if (mode === "undecided") {
+        // 动得太少继续等（避免一碰就定桩）
+        if (dDist < 6 && dMid < 6) return;
+        mode = dDist >= dMid ? "zoom" : "scroll";
+        if (mode === "scroll") return; // 判定为滚动 → 后续一律不拦
       }
+      setFont(zoomFromPinch(startFont, startDist, nd));
+      if (e.cancelable) e.preventDefault(); // 缩放中禁止同时滚动
     };
-    const onUp = (e: PointerEvent) => {
-      pointers.delete(e.pointerId);
-      if (pointers.size < 2) pinching = false;
+    const onEnd = () => {
+      if (mode === "zoom") {
+        // 缩放结束：告知父层当前字号（后续落盘用）
+        host.dispatchEvent(new CustomEvent("axv-code-zoom", { detail: { fontSize: curFont() } }));
+      }
+      mode = "none";
     };
-    host.addEventListener("pointerdown", onDown);
-    host.addEventListener("pointermove", onMove);
-    host.addEventListener("pointerup", onUp);
-    host.addEventListener("pointercancel", onUp);
+    host.addEventListener("touchstart", onStart, { passive: true });
+    host.addEventListener("touchmove", onMove, { passive: false });
+    host.addEventListener("touchend", onEnd);
+    host.addEventListener("touchcancel", onEnd);
     return () => {
-      host.removeEventListener("pointerdown", onDown);
-      host.removeEventListener("pointermove", onMove);
-      host.removeEventListener("pointerup", onUp);
-      host.removeEventListener("pointercancel", onUp);
+      host.removeEventListener("touchstart", onStart);
+      host.removeEventListener("touchmove", onMove);
+      host.removeEventListener("touchend", onEnd);
+      host.removeEventListener("touchcancel", onEnd);
+      if (raf) cancelAnimationFrame(raf);
     };
   }, []);
 

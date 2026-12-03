@@ -786,6 +786,12 @@ export function CodeEditor({
   const lastSelRangeRef = useRef<{ from: number; to: number; at: number } | null>(null);
   /** M542：统一解析「当前选区」（CM → 原生 → 记忆）——长按/点按判断都走它 */
   const resolveSelRangeRef = useRef<((view: EditorView) => { from: number; to: number } | null) | null>(null);
+  /** M543：点/长按是否落在「这段选区」上——含两端手柄热区。
+   *  左耳（sta）手柄在选区起点的左下角，坐标换算常常落到选区外（pos = from-1 或下一行），
+   *  而右耳（end）在旁边刚好算进选区 → 用户看到的「左耳走无选中路线、右耳正常」。 */
+  const pointHitsSelRef = useRef<
+    ((view: EditorView, x: number, y: number, r: { from: number; to: number }) => boolean) | null
+  >(null);
   useEffect(() => {
     if (ctxMenu) ctxMenuOpenedAt.current = Date.now();
   }, [ctxMenu]);
@@ -815,6 +821,26 @@ export function CodeEditor({
       return { from: mem.from, to: mem.to };
     }
     return null;
+  };
+  pointHitsSelRef.current = (view, x, y, r) => {
+    // 1) 文档位置命中（选区内部，或刚好压在两端）
+    const pos = view.posAtCoords({ x, y });
+    if (pos != null && isPosInSelection(pos, r.from, r.to)) return true;
+    if (pos != null && (pos === r.from || pos === r.to)) return true;
+    // 2) 手柄热区：起点字符的左下方（左耳）/ 终点字符的右下方（右耳）
+    const c0 = view.coordsAtPos(r.from);
+    const c1 = view.coordsAtPos(r.to);
+    const zones: { c: { left: number; right: number; bottom: number } | null; l: number; rr: number }[] = [
+      { c: c0, l: 40, rr: 24 },
+      { c: c1, l: 24, rr: 40 },
+    ];
+    for (const z of zones) {
+      if (!z.c) continue;
+      if (x >= z.c.left - z.l && x <= z.c.right + z.rr && y >= z.c.bottom - 12 && y <= z.c.bottom + 56) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const closeCtxMenu = useCallback(() => {
@@ -1200,8 +1226,7 @@ export function CodeEditor({
       if (!v.state.selection.main.empty || nativeSelection().text) return true;
       const r = resolveSelRangeRef.current?.(v);
       if (!r) return false;
-      const pos = v.posAtCoords({ x, y });
-      return pos != null && isPosInSelection(pos, r.from, r.to);
+      return pointHitsSelRef.current?.(v, x, y, r) ?? false;
     }
     const onSelChange = () => {
       if (selMenuSuppressed.current) {
@@ -1781,14 +1806,11 @@ export function CodeEditor({
             if (coarsePointer && e.button === 0 && !e.ctrlKey && !e.metaKey && openSelMenuRef.current) {
               // M542：CM → 原生 → 记忆，三级统一解析（拖动选择手柄后每次都知道有没有选中文字）
               const range = resolveSelRangeRef.current?.(view) ?? null;
-              if (range) {
-                const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-                if (isPosInSelection(pos, range.from, range.to)) {
-                  e.preventDefault();
-                  view.focus();
-                  openSelMenuRef.current({ x: e.clientX, y: e.clientY });
-                  return true;
-                }
+              if (range && pointHitsSelRef.current?.(view, e.clientX, e.clientY, range)) {
+                e.preventDefault();
+                view.focus();
+                openSelMenuRef.current({ x: e.clientX, y: e.clientY });
+                return true;
               }
             }
             if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return false;

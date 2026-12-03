@@ -117,6 +117,21 @@ describe("M540 拖动选择手柄后的选区记忆", () => {
   });
 });
 
+describe("M543 左耳/右耳手柄热区", () => {
+  const SRC = readFileSync(path.join(process.cwd(), "components/CodeEditor.tsx"), "utf8");
+
+  it("命中判断含两端手柄热区（左耳在起点左下方，坐标常落在选区外）", () => {
+    expect(SRC).toContain("pointHitsSelRef");
+    expect(SRC).toContain("coordsAtPos(r.from)");
+    expect(SRC).toContain("coordsAtPos(r.to)");
+  });
+
+  it("长按/点按两条触发点都走统一命中判断", () => {
+    expect(SRC).toContain("pointHitsSelRef.current?.(view, e.clientX, e.clientY, range)");
+    expect(SRC).toContain("pointHitsSelRef.current?.(v, x, y, r)");
+  });
+});
+
 describe("M511 shouldHideMenuOnSelChange（保留）", () => {
   it("菜单开着且非程序选区 → 隐藏；程序选区 → 不隐藏", () => {
     expect(shouldHideMenuOnSelChange({ menuOpen: true, suppressed: false })).toBe(true);

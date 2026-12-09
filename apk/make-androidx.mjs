@@ -29,7 +29,10 @@ const WANT = [
   "constraintlayout-1.0.0",
   "constraintlayout-core-1.0.4",
   "coordinatorlayout-1.0.0",
-  "core-1.0.0",
+  // M552：core 必须 ≥1.1.0——RecyclerView 1.1.0 的父接口 NestedScrollingChild3 是 core 1.1.0
+  //   才加的；1.0.0 时「项目里带 recyclerview 1.1.0」会让 ECJ 报 hierarchy inconsistent，
+  //   连带所有 Adapter 子类全崩（notifyDataSetChanged 未定义等 108 条假错）。
+  "core-1.1.0",
   "core-common-2.0.0",
   "core-runtime-2.0.0",
   "cursoradapter-1.0.0",

@@ -1394,7 +1394,8 @@ public class BuildApkHelper {
         // M277：两类额外归集——缺资源（改 res/ 能修） vs 缺类（要补 jar）
         java.util.LinkedHashMap<String, Integer> missingRes = new java.util.LinkedHashMap<>();
         java.util.LinkedHashMap<String, Integer> missingTypes = new java.util.LinkedHashMap<>();
-        // M469：诊断头之外无法归类的原始行（ECJ 内部异常/OOM/参数错误）单独收集，不能静默丢弃
+        // M552：间接引用缺失（aar 版本对不上）单独归集，给版本不匹配的明确提示
+        java.util.LinkedHashSet<String> indirectRefs = new java.util.LinkedHashSet<>();
         java.util.List<String> orphans = new java.util.ArrayList<>();
         int errors = 0, warnings = 0;
         String curFile = null;
@@ -1458,6 +1459,16 @@ public class BuildApkHelper {
                 String name = tym.group(1);
                 Integer old = missingTypes.get(name);
                 missingTypes.put(name, old == null ? 1 : old + 1);
+            }
+            // M552：`The type X cannot be resolved. It is indirectly referenced from required type Y`
+            //   = 某个 aar 的类层级引用了 classpath 里缺版本的类。典型：项目带 recyclerview 1.1.0，
+            //   而内置 androidx 插件包只有 core 1.0.0（NestedScrollingChild3 是 core 1.1.0 才加的）→
+            //   RecyclerView 层级断裂，连带所有 Adapter 子类报 notifyDataSetChanged 未定义等假错。
+            java.util.regex.Matcher indm = java.util.regex.Pattern
+                    .compile("^The type ([A-Za-z0-9_.$]+) cannot be resolved\\. It is indirectly referenced from required type ([A-Za-z0-9_.$]+)")
+                    .matcher(msg);
+            if (indm.find()) {
+                indirectRefs.add(indm.group(1) + "  ←  " + indm.group(2));
             }
             // M277：`The type java.lang.invoke.X cannot be resolved` 类是编译器自身问题，别算到用户头上
             if (msg.startsWith("The type java.") || msg.startsWith("The type javax.")) {
@@ -1561,6 +1572,17 @@ public class BuildApkHelper {
                 sb.append("\n");
             }
             sb.append("  提示：这些库本身可能还依赖其它库（传递依赖）——补上后若又报新的缺类，按同样方式继续把那个库放进 libs/ 即可。\n");
+        }
+        // M552：间接引用缺失 → 版本不匹配提示（比「缺类」更具体，用户拍的 aar 版本比内置包新）
+        if (!indirectRefs.isEmpty()) {
+            sb.append("依赖版本不匹配提示（某库的类层级引用了 classpath 缺失的类，多为 aar 版本对不上）：\n");
+            int kr = 0;
+            for (String s : indirectRefs) {
+                if (kr++ >= 6) { sb.append("    …（还有 ").append(indirectRefs.size() - 6).append(" 个）\n"); break; }
+                sb.append("    - ").append(s).append('\n');
+            }
+            sb.append("  常见原因：项目/shared 里的库比内置 androidx 插件包新（如 recyclerview 1.1.0 需要 core ≥1.1.0）。\n");
+            sb.append("  处理：把同系列新版 .aar 放进 shared/ 或 libs/（基名相同会覆盖内置版），重新打包即可。\n");
         }
         // M277：缺资源（drawable/string/layout 等 R.xxx 引用不到）——要补 res/ 文件
         if (!missingRes.isEmpty()) {

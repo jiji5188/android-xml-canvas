@@ -18,7 +18,7 @@ export interface RenderFile {
   base64?: string;
 }
 
-import { dedupeValuesFiles, definedValueKeys } from "./res-collect";
+import { canonResType, dedupeValuesFiles, definedValueKeys } from "./res-collect";
 import { findAppThemeStyle } from "./android-theme-presets";
 import { buildPreviewThemeXml, stripStyleBlock } from "./preview-theme";
 
@@ -213,6 +213,14 @@ export function relocateAdaptiveIcons(files: RenderFile[]): RenderFile[] {
 export function withPlaceholders(files: RenderFile[], missing: string[]): RenderFile[] {  // 注意不能在这里 missing 为空就直接 return：即使没有缺失资源，也要处理
   // 收集阶段已经生成的占位布局（把指向它们的 <include> 删掉）。
   const have = new Set(files.map((f) => f.path));
+  // M553：占位前先对账——values*.xml 里已定义的资源（canonResType 归一后）一律不补桩。
+  //   引用扫描在预算截断/增量登记漏记时会误报缺失，补出的桩与真实定义撞值，
+  //   aapt2 link 报 conflicting value 整包失败（实例：array/scan_period_entries 撞 <string-array>）。
+  const definedValues = new Set<string>();
+  for (const f of files) {
+    if (!f.text || !/^values(-[^/]+)?\//i.test(f.path) || !/\.xml$/i.test(f.path)) continue;
+    for (const k of definedValueKeys(f.text)) definedValues.add(k);
+  }
   const out = [...files];
   const valueLines: string[] = [];
   const stubLayouts: string[] = [];
@@ -226,6 +234,9 @@ export function withPlaceholders(files: RenderFile[], missing: string[]): Render
     if (slash < 0) continue;
     const type = key.slice(0, slash);
     const name = key.slice(slash + 1);
+    // M553：清单里已定义（含 string-array→array 归一）的资源不补任何形式的桩，
+    //   文件桩也一样（values 里 <drawable name=x> 与 drawable/x.xml 同型撞值）
+    if (definedValues.has(`${canonResType(type)}/${name}`)) continue;
     if (type === "drawable" || type === "mipmap") {
       push(
         `drawable/${name}.xml`,
@@ -457,9 +468,15 @@ export function unresolvedRefs(files: RenderFile[], layoutName?: string): string
   for (const f of files) {
     const p = f.path;
     if (/^values(-[^/]+)?\//i.test(p)) {
-      const tagRe = /<(string|color|dimen|style|integer|bool|fraction|array|string-array|integer-array|plurals|attr|item)\b[^>]*?\bname="([^"]+)"/g;
+      // M553b：交替分支必须长名在前（string-array/integer-array 在 string/integer 之前）——
+      //   短名在前时 <string-array 会被 <(string)\b 先截胡（g 后是 '-'，\b 成立）→ 存错类型 key
+      const tagRe = /<(string-array|integer-array|plurals|string|color|dimen|style|integer|bool|fraction|array|attr|item)\b[^>]*?\bname="([^"]+)"/g;
       let tm: RegExpExecArray | null;
-      while ((tm = tagRe.exec(f.text || "")) !== null) defs.add(`${tm[1]}/${tm[2]}`);
+      // M553：必须过 canonResType 归一（string-array/integer-array → array）。
+      //   aapt2 里三者编译后同属 array 型，引用侧永远是 @array/x；
+      //   不归一的话 <string-array name="x"> 存成 string-array/x，和 want 的 array/x
+      //   对不上 → 误判缺失 → 生成空数组桩 → 跟真实定义撞值（aapt2 conflicting value）。
+      while ((tm = tagRe.exec(f.text || "")) !== null) defs.add(`${canonResType(tm[1])}/${tm[2]}`);
       // <string-array>/<array> 里的 <item> 不单独算；@array/xxx 的 key 就是外层 name
       continue;
     }
@@ -488,7 +505,7 @@ export function unresolvedRefs(files: RenderFile[], layoutName?: string): string
   const refRe = /@(?!\+)(?!\*?android:)(string|color|dimen|style|integer|bool|fraction|array|string-array|integer-array|plurals|drawable|mipmap|anim|animator|menu|xml|font)\/([A-Za-z0-9_.]+)/g;
   for (const f of scanFiles) {
     let rm: RegExpExecArray | null;
-    while ((rm = refRe.exec(f.text || "")) !== null) want.add(`${rm[1]}/${rm[2].replace(/\.\w+$/, "")}`);
+    while ((rm = refRe.exec(f.text || "")) !== null) want.add(`${canonResType(rm[1])}/${rm[2].replace(/\.\w+$/, "")}`);
   }
   return [...want].filter((w) => !defs.has(w)).sort();
 }

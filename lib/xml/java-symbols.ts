@@ -131,7 +131,10 @@ export function extractJavaSymbols(src: string, isKotlin = false): JavaSymbols {
     "int|long|double|float|char|boolean|byte|short|void|var";
   // M210b：`[]` 必须对基本类型也生效 —— `int[] attrsArray = {...}` 以前整行不匹配
   //   → attrsArray 漏收 → 误报「用了 attrsArray 但本类没声明」（真实案例：AutoFitRecyclerView）
-  const TYPE = `(?:[A-Z]\\w*(?:\\s*<[^;=(){}]*>)?|(?:${PRIM}))(?:\\s*\\[\\s*\\])*`;
+  // M556：类型允许全限定名（android.widget.Button / java.util.List<...> / 外部类$内部类）——
+  // 退件系统 `private android.widget.Button btnPrevPage, btnNextPage;` 整行漏收 → 误报「本类没声明」。
+  const QTYPE = `(?:[a-z_]\\w*\\.)+[A-Z]\\w*(?:\\$\\w+)?`;
+  const TYPE = `(?:${QTYPE}(?:\\s*<[^;=(){}]*>)?|[A-Z]\\w*(?:\\s*<[^;=(){}]*>)?|(?:${PRIM}))(?:\\s*\\[\\s*\\])*`;
   const fieldRe = new RegExp(
     `^\\s*(?:@\\w+(?:\\([^)]*\\))?\\s*)*(?:(?:public|private|protected|static|final|transient|volatile)\\s+)*${TYPE}\\s+([A-Za-z_]\\w*)\\s*(?:=|;)`,
     "gm",
@@ -153,12 +156,15 @@ export function extractJavaSymbols(src: string, isKotlin = false): JavaSymbols {
     declared.add(m[1]);
     const after = m.index! + m[0].length;
     let rest = src.slice(after, after + 400);
-    // 只在「本语句」范围里找：到 ; 或 { 为止，且不含 = （初始化器里的逗号不算声明）
+    // 只在「本语句」范围里找：到 ; 或 { 为止
     const stop = rest.search(/[;{}]/);
     if (stop >= 0) rest = rest.slice(0, stop);
-    if (stop >= 0) rest = rest.slice(0, stop);
-    // 不看 `=`：初始化器里的 "a, b)" 因后面紧跟 `)` 不会被匹配（lookahead 只认 , = 或结尾）
-    for (const mm of rest.matchAll(/,\s*([A-Za-z_]\w*)\s*(?=[,=]|$)/g)) declared.add(mm[1]);
+    // M556：逐段判定——每段开头是标识符、后面跟 = / [ / 结尾 才算声明符。
+    // 旧 lookahead 在 `btnPrevPage = null, btnNextPage;` 第二段遇到 ; 就放弃，多变量只剩第一个。
+    for (const part of rest.split(",")) {
+      const pm = part.match(/^\s*([A-Za-z_]\w*)\s*(?:=|\[|$)/);
+      if (pm) declared.add(pm[1]);
+    }
   }
 
   // 2) 构造器 / 方法参数

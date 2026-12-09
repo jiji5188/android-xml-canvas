@@ -318,6 +318,11 @@ export function withPlaceholders(files: RenderFile[], missing: string[]): Render
 export function prepareFiles(
   layoutName: string,
   files: RenderFile[],
+  /** M554：preview=true 才做「框架等价主题」改写（预览资源包只有 framework，AAR parent 解析不出）；
+   *  打包 APK 必须保持用户主题原样——AAR 资源会合并进包，改写会把 AppTheme 剥成
+   *  只含框架属性的空主题，自定义 ?attr 全部解析失败 → MaterialButton/背景 InflateException 闪退。
+   *  （实例：退件系统2 2.60 启动即崩，attr 0x7f0400e2 无值。） */
+  opts?: { preview?: boolean },
 ): { files: RenderFile[]; blocked?: string } {
   const name = layoutName.replace(/\.xml$/i, "");
   const list = renderableFiles(files);
@@ -383,7 +388,8 @@ export function prepareFiles(
   );
   // M317b：把 app 主题翻成「只依赖 framework」的等价主题，否则 aapt2 link 解析不出
   //        AppCompat/Material 的 parent 和 attr（预览资源包只有 framework）
-  filled = applyPreviewTheme(filled);
+  // M554：预览主题改写只在预览链路执行（renderReal 传 preview:true）；打包链路绝不改写
+  if (opts && opts.preview) filled = applyPreviewTheme(filled);
   return { files: filled };
 }
 
@@ -422,7 +428,7 @@ export function renderReal(
     return Promise.resolve({ ok: false, log: "当前环境不支持真机渲染（网页版 / 旧 APK）" });
   }
   const name = layoutName.replace(/\.xml$/i, "");
-  const prep = prepareFiles(name, files);
+  const prep = prepareFiles(name, files, { preview: true });
   if (prep.blocked) {
     return Promise.resolve({ ok: false, stage: "资源检查", log: prep.blocked });
   }

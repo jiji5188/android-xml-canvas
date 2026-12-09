@@ -502,6 +502,12 @@ export function lintJava(src: string, opts: JavaLintOpts = {}): JavaLintIssue[] 
     if (!given) continue;
     const set = new Set(Array.from(given));
     if (!set.size) continue;
+    // M555：aapt2 的 Java 字段名会把点号压成下划线（style "AppTheme.Green" → R.style.AppTheme_Green），
+    // 不登记别名的话 Java 里写 R.style.AppTheme_Green 会被误报「不存在」，
+    // 而它恰恰是 aapt2 唯一合法的字段名（AppTheme.Green 反而写不出来）。
+    if (kind === "style") {
+      for (const n of Array.from(set)) if (n.includes(".")) set.add(n.replace(/\./g, "_"));
+    }
     const seen = new Set<string>();
     for (const m of masked.code.matchAll(new RegExp(`\\bR\\s*\\.\\s*${kind}\\s*\\.\\s*([A-Za-z_]\\w*)`, "g"))) {
       const name = m[1];

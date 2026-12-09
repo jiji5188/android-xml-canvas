@@ -18,6 +18,9 @@ export function buildResNameIndex(
     let s = idx.get(t);
     if (!s) { s = new Set(); idx.set(t, s); }
     s.add(n);
+    // M555：style 名含点号时同时登记扁平别名（AppTheme.Green → AppTheme_Green）——
+    // aapt2 生成的 Java 字段名就是这个扁平形式，Java 里只能写 R.style.AppTheme_Green。
+    if (t === "style" && n.includes(".")) s.add(n.replace(/\./g, "_"));
   };
   for (const p of resFileNames) {
     const norm = p.replace(/\\/g, "/");
@@ -196,6 +199,19 @@ export function stubMissingRefs(
     definedInProject.add(t + ":" + dm2[3] + ":" + (dm2[2] || ""));
   }
 
+  // M555：点号 style 的扁平别名（AppTheme.Green → AppTheme_Green）。空桩绝不能与它们撞名：
+  // aapt2 的 R 字段会把两个资源去重/串位，运行时 setTheme(R.style.AppTheme_Green) 指到本体或空桩
+  // → 切主题无任何变化（退件系统2 实例）。
+  const styleAlias = new Set<string>();
+  for (const f of out) {
+    if (!f.text || !/^values(-[^/]+)?[/\\][^/\\]+\.xml$/i.test(f.path)) continue;
+    const re = /<style\s+[^>]*\bname\s*=\s*"([^"]+)"/g;
+    let sm: RegExpExecArray | null;
+    while ((sm = re.exec(f.text)) !== null) {
+      if (sm[1].includes(".")) styleAlias.add(sm[1].replace(/\./g, "_"));
+    }
+  }
+
   // 布局/菜单里用 @+id/ 声明过的 id 已在 res 中，不能再补 <item type="id">
   const declaredIds = new Set<string>();
   for (const f of out) {
@@ -238,7 +254,12 @@ export function stubMissingRefs(
     if (r.type === "bool") { addVal(key, `<bool name="${name}">false</bool>`); continue; }
     if (r.type === "integer") { addVal(key, `<integer name="${name}">0</integer>`); continue; }
     if (r.type === "fraction") { addVal(key, `<fraction name="${name}">50%</fraction>`); continue; }
-    if (r.type === "style") { addVal(key, `<style name="${name}" parent="" />`); continue; }
+    if (r.type === "style") {
+      // M555：与点号 style 扁平名相同的「缺样式」不补桩——那是 aapt2 已存在的 R 字段，补空桩会串位。
+      if (styleAlias.has(name)) { skipped.push(key); continue; }
+      addVal(key, `<style name="${name}" parent="" />`);
+      continue;
+    }
     if (r.type === "plurals") { addVal(key, `<plurals name="${name}"><item quantity="other">%s</item></plurals>`); continue; }
     if (r.type.endsWith("array")) {
       addVal(key, `<${r.type} name="${name}" />`); continue;

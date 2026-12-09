@@ -87,7 +87,14 @@ export function definedValueKeys(xml: string): Set<string> {
   while ((m = re.exec(xml)) !== null) {
     const head = m[0].slice(0, m[0].indexOf(">") + 1);
     const name = (head.match(/\bname\s*=\s*"([^"]+)"/) || [])[1];
-    if (name) out.add(`${canonResType(m[1])}/${name}`);
+    if (name) {
+      const t = canonResType(m[1]);
+      out.add(`${t}/${name}`);
+      // M555：aapt2 的 Java 字段名把点号压成下划线（style AppTheme.Green → R.style.AppTheme_Green），
+      // 索引里必须同时登记扁平别名，否则「R.style.AppTheme_Green」会被当成缺资源补空桩，
+      // 与真 style 撞名 → aapt2 的 R 字段串位，运行时 setTheme 切主题静默无效（退件系统2 实例）。
+      if (t === "style" && name.includes(".")) out.add(`style/${name.replace(/\./g, "_")}`);
+    }
   }
   return out;
 }

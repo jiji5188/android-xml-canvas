@@ -315,6 +315,41 @@ export function withPlaceholders(files: RenderFile[], missing: string[]): Render
  * 重名资源去重、adaptive-icon 归位、include 命名空间纠正。以前这些只写在 renderReal
  * 里，打包时直接拿 collectProjectRes 的原始结果 → aapt2 在 layout 上报 syntax error。
  */
+/**
+ * M555：清掉与「点号 style」撞名的空 style 桩。
+ * aapt2 的 Java 字段名把点号压成下划线（AppTheme.Green → R.style.AppTheme_Green），
+ * 若 values 里同时存在空桩 <style name="AppTheme_Green"/>，生成的 R 字段会串位/指到空桩，
+ * 运行时 setTheme() 切主题静默无效（退件系统2 2.60 实报：蓝/绿/橙切换无任何变化）。
+ * 这里只删「空或自闭合」的同名桩；有 item 的同名 style 是用户有意的真资源，不动。
+ */
+export function dropShadowStyleStubs(files: RenderFile[]): { files: RenderFile[]; dropped: string[] } {
+  const flats = new Set<string>();
+  for (const f of files) {
+    if (!f.text || !/^values(-[^/]+)?\//i.test(f.path) || !/\.xml$/i.test(f.path)) continue;
+    const re = /<style\b[^>]*\bname\s*=\s*"([^"]*)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(f.text)) !== null) {
+      if (m[1].includes(".")) flats.add(m[1].replace(/\./g, "_"));
+    }
+  }
+  if (flats.size === 0) return { files, dropped: [] };
+  const dropped: string[] = [];
+  const out = files.map((f) => {
+    if (!f.text || !/^values(-[^/]+)?\//i.test(f.path) || !/\.xml$/i.test(f.path)) return f;
+    let t = f.text;
+    for (const flat of flats) {
+      const esc = flat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`\\s*<style\\b[^>]*\\bname\\s*=\\s*"${esc}"[^>]*(?:/>|>\\s*</style>)`, "g");
+      if (re.test(t)) {
+        t = t.replace(re, "");
+        dropped.push(flat);
+      }
+    }
+    return t === f.text ? f : { ...f, text: t };
+  });
+  return { files: out, dropped: [...new Set(dropped)] };
+}
+
 export function prepareFiles(
   layoutName: string,
   files: RenderFile[],
@@ -323,9 +358,11 @@ export function prepareFiles(
    *  只含框架属性的空主题，自定义 ?attr 全部解析失败 → MaterialButton/背景 InflateException 闪退。
    *  （实例：退件系统2 2.60 启动即崩，attr 0x7f0400e2 无值。） */
   opts?: { preview?: boolean },
-): { files: RenderFile[]; blocked?: string } {
+): { files: RenderFile[]; blocked?: string; droppedStyles?: string[] } {
   const name = layoutName.replace(/\.xml$/i, "");
-  const list = renderableFiles(files);
+  // M555：先把「与点号 style 撞名的空桩」清掉，再走后面的对账/补桩（否则 aapt2 的 R 表会串位）
+  const shadow = dropShadowStyleStubs(renderableFiles(files));
+  const list = shadow.files;
   if (!list.some((f) => f.path === `layout/${name}.xml`)) {
     return { files: [], blocked: `文件清单里没有 layout/${name}.xml` };
   }
@@ -390,7 +427,7 @@ export function prepareFiles(
   //        AppCompat/Material 的 parent 和 attr（预览资源包只有 framework）
   // M554：预览主题改写只在预览链路执行（renderReal 传 preview:true）；打包链路绝不改写
   if (opts && opts.preview) filled = applyPreviewTheme(filled);
-  return { files: filled };
+  return { files: filled, droppedStyles: shadow.dropped.length ? shadow.dropped : undefined };
 }
 
 const THEME_FILE_RE = /^values(\/[^/]+)?\/(themes|styles)\.xml$/i;

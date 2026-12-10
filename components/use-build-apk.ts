@@ -487,8 +487,8 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
             const gradleChanged = !!gradlePkg && synced.gradleText !== gradlePkg;
             const manifestChanged = !!manifestTextForBuild && !!manifestInfo.rel && synced.manifestText !== manifestTextForBuild;
             const writes: Promise<boolean>[] = [];
-            if (gradleChanged) writes.push(saveProjectFile(root, gradleRel, synced.gradleText));
-            if (manifestChanged) writes.push(saveProjectFile(root, manifestInfo.rel, synced.manifestText));
+            if (gradleChanged) writes.push(saveProjectFile(root, gradleRel, synced.gradleText, { skipVersionSync: true }));
+            if (manifestChanged) writes.push(saveProjectFile(root, manifestInfo.rel, synced.manifestText, { skipVersionSync: true }));
             const wrote = writes.length ? await Promise.all(writes) : [];
             if (gradleChanged) gradlePkg = synced.gradleText;
             if (manifestChanged) manifestTextForBuild = synced.manifestText;

@@ -10,6 +10,7 @@
 import { nativeBridge, writeTextNative } from "./native-save";
 import { readBase64Queued, readTextQueued } from "./native-async";
 import type { SaveFileSpec } from "./save-as";
+import { applyManifestVersionToGradle, applyGradleVersionToManifest } from "./project-info";
 
 /** res 在 Android 工程里的固定前缀 */
 export const RES_PREFIX = "app/src/main/res";
@@ -24,7 +25,50 @@ export async function saveProjectFile(
   root: ProjectSaveRoot,
   rel: string,
   text: string,
+  opts?: { skipVersionSync?: boolean },
 ): Promise<boolean> {
+  const ok = await writeProjectText(root, rel, text);
+  // M559b：编辑哪个文件就以哪个为准，实时把另一个的版本号同步过去
+  if (ok && !opts?.skipVersionSync) await syncVersionCounterpart(root, rel, text);
+  return ok;
+}
+
+/** 清单文件的候选路径（与 readProjectManifest 的候选保持一致） */
+const MANIFEST_CANDIDATES = [
+  "app/src/main/AndroidManifest.xml",
+  "src/main/AndroidManifest.xml",
+  "AndroidManifest.xml",
+] as const;
+
+/** M559b：保存 manifest / build.gradle 后，把版本号单向同步到另一个文件（后编辑者为准）。
+ *  失败静默（不能因为同步失败拖垮主保存）。 */
+async function syncVersionCounterpart(root: ProjectSaveRoot, rel: string, text: string): Promise<void> {
+  const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
+  const isManifest = /(^|\/)androidmanifest\.xml$/i.test(clean);
+  const isGradle = /(^|\/)build\.gradle(\.kts)?$/i.test(clean);
+  if (!isManifest && !isGradle) return;
+  try {
+    if (isManifest) {
+      const g = await readAppGradle(root);
+      if (!g) return;
+      const r = applyManifestVersionToGradle(g.text, text, /\.kts$/i.test(g.rel));
+      if (r.changed) await writeProjectText(root, g.rel, r.text);
+    } else {
+      for (const cand of MANIFEST_CANDIDATES) {
+        const m = await readProjectFile(root, cand);
+        if (m != null) {
+          const r = applyGradleVersionToManifest(m, text);
+          if (r.changed) await writeProjectText(root, cand, r.text);
+          break;
+        }
+      }
+    }
+  } catch {
+    /* 同步失败不影响主保存 */
+  }
+}
+
+async function writeProjectText(root: ProjectSaveRoot, rel: string, text: string): Promise<boolean> {
   const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
   try {
     if (root.kind === "native") {

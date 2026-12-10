@@ -7,6 +7,8 @@ import {
   setManifestVersion,
   syncVersionConfig,
   parseJavaLevel,
+  applyManifestVersionToGradle,
+  applyGradleVersionToManifest,
 } from "@/lib/xml/project-info";
 
 const GRADLE = `android {
@@ -105,4 +107,39 @@ test("parseJavaLevel：1.8 → 8，11 → 11，17 钳到 11，无配置默认 11
   expect(parseJavaLevel("compileOptions {\n targetCompatibility = JavaVersion.VERSION_17\n}")).toBe(11);
   expect(parseJavaLevel(GRADLE)).toBe(11);
   expect(parseJavaLevel("")).toBe(11);
+});
+
+// M559b：编辑哪个文件就以哪个为准，实时同步另一个
+test("applyManifestVersionToGradle：清单改 262 → gradle 跟着变 262", () => {
+  const newManifest = MANIFEST.replace('android:versionCode="261"', 'android:versionCode="262"').replace(
+    'android:versionName="2.61"',
+    'android:versionName="2.62"',
+  );
+  const r = applyManifestVersionToGradle(GRADLE, newManifest);
+  expect(r.changed).toBe(true);
+  expect(r.versionCode).toBe(262);
+  expect(r.versionName).toBe("2.62");
+  expect(r.text).toContain("versionCode 262");
+  expect(r.text).toContain('versionName "2.62"');
+});
+
+test("applyGradleVersionToManifest：gradle 改 263 → 清单跟着变 263", () => {
+  const newGradle = GRADLE.replace("versionCode 260", "versionCode 263").replace(
+    'versionName "2.61"',
+    'versionName "2.63"',
+  );
+  const r = applyGradleVersionToManifest(MANIFEST, newGradle);
+  expect(r.changed).toBe(true);
+  expect(r.versionCode).toBe(263);
+  expect(r.versionName).toBe("2.63");
+  expect(r.text).toContain('android:versionCode="263"');
+  expect(r.text).toContain('android:versionName="2.63"');
+});
+
+test("方向同步：已是同值 / 文件为空时 changed=false", () => {
+  const same = GRADLE.replace("versionCode 260", "versionCode 261");
+  expect(applyManifestVersionToGradle(same, MANIFEST).changed).toBe(false);
+  expect(applyGradleVersionToManifest(MANIFEST, same).changed).toBe(false);
+  expect(applyManifestVersionToGradle("", MANIFEST).changed).toBe(false);
+  expect(applyGradleVersionToManifest("", GRADLE).changed).toBe(false);
 });

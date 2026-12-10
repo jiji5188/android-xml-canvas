@@ -265,6 +265,50 @@ export function syncVersionConfig(gradleText: string, manifestText: string, kts 
   };
 }
 
+export interface DirectionalSyncResult {
+  text: string;
+  changed: boolean;
+  versionCode: number | null;
+  versionName: string | null;
+}
+
+/** M559b：以「刚保存的 manifest」为准，把版本号写到 build.gradle（后编辑者为准）。 */
+export function applyManifestVersionToGradle(
+  gradleText: string,
+  manifestText: string,
+  kts = false,
+): DirectionalSyncResult {
+  const mv = parseManifestVersion(manifestText);
+  if (!gradleText || (mv.versionCode == null && !mv.versionName)) {
+    return { text: gradleText, changed: false, ...mv };
+  }
+  let out = gradleText;
+  if (mv.versionCode != null) {
+    const r = setAppConfigField(out, "versionCode", String(mv.versionCode), kts);
+    if (r.ok) out = r.text;
+  }
+  if (mv.versionName) {
+    const r = setAppConfigField(out, "versionName", mv.versionName, kts);
+    if (r.ok) out = r.text;
+  }
+  return { text: out, changed: out !== gradleText, ...mv };
+}
+
+/** M559b：以「刚保存的 build.gradle」为准，把版本号写到 manifest（后编辑者为准）。 */
+export function applyGradleVersionToManifest(
+  manifestText: string,
+  gradleText: string,
+): DirectionalSyncResult {
+  const gv = parseGradleVersion(gradleText || "");
+  if (!manifestText || (gv.versionCode == null && !gv.versionName)) {
+    return { text: manifestText, changed: false, ...gv };
+  }
+  const vc = gv.versionCode ?? 1;
+  const vn = gv.versionName ?? "1.0";
+  const out = setManifestVersion(manifestText, vc, vn);
+  return { text: out, changed: out !== manifestText, versionCode: vc, versionName: vn };
+}
+
 /** M559：从 build.gradle 读 Java 语言级别（sourceCompatibility / targetCompatibility），默认 11。
  *  支持 `1.8` / `11` / `JavaVersion.VERSION_1_8` 写法；ECJ 上限是 11，超过 11 钳回 11，低于 8 钳到 8。 */
 export function parseJavaLevel(text: string): number {

@@ -27,6 +27,11 @@ public class BuildApkHelper {
     private static final String TAG = "BuildApkHelper";
     private final Context ctx;
 
+    /** M557：项目 minSdkVersion（清单没写时按 16 处理）。
+     *  apksig 只有在 minSdk<24 时才生成 v1(JAR) 签名；Android 7.0 以下系统不认 v2/v3 签名块，
+     *  写死 24 会让 4.1/4.4 老 PDA 报「解析程序包时出现问题」装不上。 */
+    private int minSdk = 16;
+
     /** M298：调试包默认签名（放在 /AndroidUIIDE/ 下，没有就自动生成） */
     private static final String DEBUG_KESTORE_NAME = "axv-debug.keystore";
     private static final String DEBUG_ALIAS = "androiddebugkey";
@@ -51,6 +56,9 @@ public class BuildApkHelper {
             JSONArray libs = p.optJSONArray("libs");
             String launchActivity = p.optString("launchActivity", "");
             String manifestText = p.optString("manifestText", "");
+            // M557：link 与签名都按项目真实 minSdkVersion 走（决定是否生成 v1 签名）
+            int minSdkVersion = parseMinSdk(manifestText);
+            this.minSdk = minSdkVersion;
             // M286：JS 侧已把 provider 节点插进项目清单；只有合成清单的分支才需要 Java 侧再插一次
             boolean axvLog = p.optBoolean("axvLog", false);
             // M464（方案 A）：发布模式 = 不注壳 dex、不注 ShellActivity、不注运行日志 → APK 与 gradle 等价
@@ -191,7 +199,7 @@ public class BuildApkHelper {
             if (manifestText == null || manifestText.trim().isEmpty()) {
                 manContent = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
                         + "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"" + pkg + "\">\n"
-                        + "  <uses-sdk android:minSdkVersion=\"24\" android:targetSdkVersion=\"33\" />\n"
+                        + "  <uses-sdk android:minSdkVersion=\"" + minSdkVersion + "\" android:targetSdkVersion=\"33\" />\n"
                         + "  <application android:label=\"" + xmlAttr(label) + "\">\n"
                         + "    <activity android:name=\"com.jiji.axv.shell.ShellActivity\" android:exported=\"true\">\n"
                         + "      <meta-data android:name=\"axv.layout\" android:value=\"" + xmlAttr(layout) + "\" />\n"
@@ -290,7 +298,7 @@ public class BuildApkHelper {
             linkArgs.add("-o"); linkArgs.add(unsigned.getAbsolutePath());
             linkArgs.add("-I"); linkArgs.add(fw.getAbsolutePath());
             linkArgs.add("--manifest"); linkArgs.add(man.getAbsolutePath());
-            linkArgs.add("--min-sdk-version"); linkArgs.add("24");
+            linkArgs.add("--min-sdk-version"); linkArgs.add(String.valueOf(minSdkVersion));
             linkArgs.add("--target-sdk-version"); linkArgs.add("33");
             linkArgs.add("--auto-add-overlay");
             linkArgs.add("--java"); linkArgs.add(genDir.getAbsolutePath());
@@ -824,6 +832,24 @@ public class BuildApkHelper {
     }
 
     /** 从 manifest 文本取 <application android:theme="@style/XXX">，返 XXX；取不到返 null。 */
+    /** M557：从项目清单解析 android:minSdkVersion（没写返回 16）。
+     *  签名方案由它决定：<24 → apksig 启用 v1 兼容老系统；>=24 → 仅 v2/v3。 */
+    private static int parseMinSdk(String manifestText) {
+        if (manifestText != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("android:minSdkVersion\\s*=\\s*\"(\\d+)\"")
+                    .matcher(manifestText);
+            if (m.find()) {
+                try {
+                    return Integer.parseInt(m.group(1));
+                } catch (NumberFormatException ignored) {
+                    // 落到默认值
+                }
+            }
+        }
+        return 16;
+    }
+
     private static String extractAppThemeName(String manifestText) {
         // M505：取 <application android:theme="@style/XXX"> 的 XXX；纯字符串，不用正则。
         if (manifestText == null) return null;
@@ -1334,7 +1360,7 @@ public class BuildApkHelper {
             java.lang.reflect.Method m = c.getMethod("sign", String.class, String.class, String.class,
                     String.class, String.class, String.class, int.class);
             Object r = m.invoke(null, inApk.getAbsolutePath(), outApk.getAbsolutePath(), ksPath,
-                    storePass, alias, keyPass, Integer.valueOf(24));
+                    storePass, alias, keyPass, Integer.valueOf(minSdk));
             return String.valueOf(r);
         } catch (Throwable t) {
             Throwable cause = t.getCause() == null ? t : t.getCause();

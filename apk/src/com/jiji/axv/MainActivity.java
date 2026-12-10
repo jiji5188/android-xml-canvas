@@ -3007,7 +3007,7 @@ public class MainActivity extends Activity {
             java.lang.reflect.Method m = c.getMethod("sign", String.class, String.class, String.class,
                     String.class, String.class, String.class, int.class);
             Object r = m.invoke(null, inApk.getAbsolutePath(), outApk.getAbsolutePath(), ksPath,
-                    storePass, alias, keyPass, Integer.valueOf(24));
+                    storePass, alias, keyPass, Integer.valueOf(16)); // M557：16 → 同时生成 v1，老系统（API16）才能装
             return String.valueOf(r);
         } catch (Throwable t) {
             Throwable cause = t.getCause() == null ? t : t.getCause();

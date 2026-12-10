@@ -33,6 +33,8 @@ public class BuildApkHelper {
     private int minSdk = 16;
     /** M559：ECJ 语言级别（项目 compileOptions，默认 11，上限 11） */
     private int javaLevel = 11;
+    /** M560：本次打包最终清单（compileProjectJava 注入 MultiDex 时读 Application 类名） */
+    private String buildManifestText = "";
 
     /** M298：调试包默认签名（放在 /AndroidUIIDE/ 下，没有就自动生成） */
     private static final String DEBUG_KESTORE_NAME = "axv-debug.keystore";
@@ -270,6 +272,7 @@ public class BuildApkHelper {
             //  RECEIVER_EXPORTED/NOT_EXPORTED、前台服务类型等新约束，遗留代码大量 2 参 registerReceiver → 启动即崩）
             manContent = clampTargetSdk(manContent);
             writeUtf8(man, manContent);
+            this.buildManifestText = manContent;
             log.append("使用 AndroidManifest.xml（").append(manContent.length()).append(" 字符）\n");
 
             step = "aapt2";
@@ -986,7 +989,7 @@ public class BuildApkHelper {
             log.append("项目无 Java 源码：本次打包为布局壳（不运行任何逻辑）\n");
             return "none";
         }
-        String fingerprint = compileFingerprint(javaSources, resFiles, libs, androidxJars, genDir);
+        String fingerprint = compileFingerprint(javaSources, resFiles, libs, androidxJars, genDir, minSdk);
         File cacheDir = new File(ctx.getCacheDir(), "intermediates/dxcache");
         if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) { /* ignore */ }
         File cacheFile = new File(cacheDir, fingerprint + ".d");
@@ -1013,6 +1016,13 @@ public class BuildApkHelper {
             dst.getParentFile().mkdirs();
             writeUtf8(dst, code);
             files.add(dst);
+        }
+        // M560：minSdk < 21（Android 5.0 以下）字段超 64K 时 D8 需 legacy multidex，
+        // 运行时必须由 Application.attachBaseContext 调 MultiDex.install 才会加载 classes2+.dex。
+        // 这里先注入（单 dex 够用时无任何影响；D8 失败时才走 multidex 重试）。
+        String mdAppFqn = null;
+        if (minSdk < 21) {
+            mdAppFqn = injectMultidexIntoApplication(files, buildManifestText, appPkg, log);
         }
         java.util.List<String> rFiles = new java.util.ArrayList<>();
         if (genDir != null && genDir.isDirectory()) {
@@ -1149,14 +1159,15 @@ public class BuildApkHelper {
         log.append("ECJ 产出 ").append(classFiles.size()).append(" 个 .class\n");
         Class<?> d8 = cl.loadClass("com.jiji.axv.compiler.D8Bridge");
         java.util.List<String> d8Log = new java.util.ArrayList<>();
-        java.util.List<String> d8Args = new java.util.ArrayList<>();
-        d8Args.add("--release"); d8Args.add("--min-api"); d8Args.add(String.valueOf(minSdk)); // M558：按项目 minSdk 出 dex（16 → dex 035，API16 可装）
+        // M560：D8 基础参数 + 程序输入分开存，便于「单 dex 失败 → legacy multidex 重试」
+        java.util.List<String> d8Base = new java.util.ArrayList<>();
+        d8Base.add("--release"); d8Base.add("--min-api"); d8Base.add(String.valueOf(minSdk)); // M558：按项目 minSdk 出 dex（16 → dex 035，API16 可装）
         // M281：--lib 只能给「单个平台 jar」（android.jar）。以前把 cp.toString()（冒号串）
         // 整条塞给 --lib，R8 当成一个不存在的文件 → NoSuchFileException。修正：
         //   --lib 只传 android.jar；依赖 jar（项目 libs + androidx）当 R8 的「程序输入」一起 dex（R8 直接吃 jar/dex）
-        d8Args.add("--lib"); d8Args.add(androidJar.getAbsolutePath());
-        d8Args.add("--output"); d8Args.add(dexDir.getAbsolutePath());
-        d8Args.addAll(classFiles);
+        d8Base.add("--lib"); d8Base.add(androidJar.getAbsolutePath());
+        d8Base.add("--output"); d8Base.add(dexDir.getAbsolutePath());
+        java.util.List<String> progInputs = new java.util.ArrayList<>(classFiles);
         // M283：去重——同一个 jar 可能被以两个名字进 assets/androidx（历史缓存错位）或 libs/+androidx 重叠，
         // 两个不同路径同内容 → R8 报「Type X defined multiple times」。按「长度+前 64KB 摘要」去重（便宜，不读全文件）。
         java.util.List<String> jarSigs = new java.util.ArrayList<>();
@@ -1167,7 +1178,7 @@ public class BuildApkHelper {
             String bn = jarBaseName(j);
             if (bn != null) libBases.add(bn);
         }
-        for (String j : libJars) addDedupedJar(d8Args, j, jarSigs, log);
+        for (String j : libJars) addDedupedJar(progInputs, j, jarSigs, log);
         if (androidxJars != null) {
             for (String a : androidxJars) {
                 String bn = jarBaseName(a);
@@ -1189,13 +1200,72 @@ public class BuildApkHelper {
                          .append(colliding.isEmpty() ? "?" : new File(colliding.get(0)).getName())
                          .append(" 不提供该 androidx 包），保留内置版，两份都进 dex\n");
                 }
-                addDedupedJar(d8Args, a, jarSigs, log);
+                addDedupedJar(progInputs, a, jarSigs, log);
             }
         }
         java.lang.reflect.Method d8Method = d8.getMethod("dex", String[].class, java.util.List.class);
+        java.util.List<String> d8Args = new java.util.ArrayList<>(d8Base);
+        d8Args.addAll(progInputs);
         boolean d8Ok = Boolean.valueOf((Boolean) d8Method.invoke(null, d8Args.toArray(new String[0]), d8Log));
-        if (!d8Ok || d8Log.size() > 0) {
+        if (!d8Ok) {
             logRaw(log, String.join("\n", d8Log), 40);
+            String reason = String.join("\n", d8Log);
+            boolean tooMany = reason.contains("Cannot fit") || reason.contains("65536") || reason.contains("fields:");
+            if (minSdk < 21 && tooMany) {
+                // M560：Android 5.0 以下没有原生 multidex，D8 需要 --multi-dex + main-dex-list（legacy multidex），
+                //  运行时靠 Application.attachBaseContext 里的 MultiDex.install 把 classes2+.dex 加载进来。
+                if (mdAppFqn == null) {
+                    throw new IOException("项目字段数超过单 dex 上限（65536），需要 multidex，但清单里没有可注入的 Application 类"
+                            + "（android:name 指向的类不在项目源码里）。请在项目里放一个 Application 并在清单 android:name 声明后重试。");
+                }
+                log.append("字段超单 dex 上限 → 改用 legacy multidex（MultiDex.install 已注入 ").append(mdAppFqn).append("）\n");
+                // 清掉可能残留的半个 dex 输出，避免混入上次产物
+                File[] stale = dexDir.listFiles();
+                if (stale != null) for (File sf : stale) { if (sf.getName().matches("classes\\d*\\.dex")) sf.delete(); }
+                // D8（R8 8.x）要求 main-dex-list 只接「DEX 输入」（class 输入已弃用，直接报错），
+                //  所以要两阶：①min-api 21 先出多 dex（>=21 自动拆）②dex 输入 + min-api 16 + main-dex-list
+                //  重切出 legacy multidex 布局（dex 035，API16 可装）。
+                File stage1 = new File(root, "intermediates/dex_stage1");
+                deleteRec(stage1);
+                stage1.mkdirs();
+                java.util.List<String> baseStage1 = new java.util.ArrayList<>();
+                for (int i = 0; i < d8Base.size(); i++) {
+                    String a = d8Base.get(i);
+                    if ("--min-api".equals(a) && i + 1 < d8Base.size()) {
+                        baseStage1.add(a); baseStage1.add("21"); i++;
+                    } else if ("--output".equals(a) && i + 1 < d8Base.size()) {
+                        baseStage1.add(a); baseStage1.add(stage1.getAbsolutePath()); i++;
+                    } else {
+                        baseStage1.add(a);
+                    }
+                }
+                baseStage1.addAll(progInputs);
+                java.util.List<String> d8LogA = new java.util.ArrayList<>();
+                boolean okA = Boolean.valueOf((Boolean) d8Method.invoke(null, baseStage1.toArray(new String[0]), d8LogA));
+                if (!okA) {
+                    logRaw(log, String.join("\n", d8LogA), 40);
+                    throw new IOException("legacy multidex 第一阶段（class→dex）失败，见上面 D8 日志");
+                }
+                File[] stageDex = stage1.listFiles();
+                java.util.List<String> stageDexList = new java.util.ArrayList<>();
+                if (stageDex != null) {
+                    java.util.Arrays.sort(stageDex, (x, y) -> x.getName().compareTo(y.getName()));
+                    for (File sf : stageDex) if (sf.getName().endsWith(".dex")) stageDexList.add(sf.getAbsolutePath());
+                }
+                log.append("第一阶段 dex：").append(stageDexList.size()).append(" 个（min-api 21）\n");
+                File mainList = new File(root, "intermediates/main-dex-list.txt");
+                int listed = writeMainDexList(mainList, mdAppFqn, androidxJars);
+                log.append("main-dex-list：").append(listed).append(" 个类（Application + MultiDex 运行时）\n");
+                java.util.List<String> d8Args2 = new java.util.ArrayList<>(d8Base);
+                d8Args2.add("--main-dex-list"); d8Args2.add(mainList.getAbsolutePath());
+                d8Args2.addAll(stageDexList);
+                java.util.List<String> d8Log2 = new java.util.ArrayList<>();
+                d8Ok = Boolean.valueOf((Boolean) d8Method.invoke(null, d8Args2.toArray(new String[0]), d8Log2));
+                if (!d8Ok) logRaw(log, String.join("\n", d8Log2), 40);
+                else if (!d8Log2.isEmpty()) logRaw(log, String.join("\n", d8Log2), 20);
+            }
+        } else if (!d8Log.isEmpty()) {
+            logRaw(log, String.join("\n", d8Log), 20);
         }
         if (!d8Ok) throw new IOException("dex 转换失败（见上面 D8 日志）—— 已中止打包");
         File[] dexFiles = dexDir.listFiles();
@@ -2354,6 +2424,125 @@ public class BuildApkHelper {
         log.append("库 R.java 生成（复制 app R）：").append(made).append(" 个库包（含 aar manifest 真 namespace）\n");
     }
 
+    /** M560：从清单 <application android:name> 解出 Application 全限定名（支持 ".Foo" / "Foo" / 全名） */
+    private static String extractApplicationClass(String manifestText, String appPkg) {
+        if (manifestText == null) return null;
+        int a = manifestText.indexOf("<application");
+        if (a < 0) return null;
+        int end = manifestText.indexOf('>', a);
+        if (end < 0) return null;
+        String tag = manifestText.substring(a, end + 1);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("android:name\\s*=\\s*[\"']([^\"']+)[\"']").matcher(tag);
+        if (!m.find()) return null;
+        String n = m.group(1).trim();
+        if (n.isEmpty()) return null;
+        if (n.startsWith(".")) return appPkg + n;
+        if (n.indexOf('.') < 0) return appPkg + "." + n;
+        return n;
+    }
+
+    /** M560：给 Application 源码插入 attachBaseContext(MultiDex.install)。
+     *  已有 attachBaseContext → 在 super 调用后插；没有 → 新写一个方法（插在类体开头）。
+     *  结构识别不了返回 null（调用方会在 multidex 重试时给明确报错）。 */
+    private static String addMultidexInstall(String code) {
+        String call = "androidx.multidex.MultiDex.install(this);";
+        int ab = code.indexOf("attachBaseContext");
+        if (ab >= 0) {
+            int sup = code.indexOf("super.attachBaseContext", ab);
+            if (sup < 0) return null;
+            int semi = code.indexOf(';', sup);
+            if (semi < 0) return null;
+            String ins = "\n        try { " + call + " } catch (Throwable axvMdErr) { }";
+            return code.substring(0, semi + 1) + ins + code.substring(semi + 1);
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(class\\s+\\w+[^{]*\\{)").matcher(code);
+        if (!m.find()) return null;
+        int at = m.end();
+        String method = "\n\n    // M560：legacy multidex——加载 classes2+.dex（Android 5.0 以下必需）\n"
+                + "    @Override\n"
+                + "    protected void attachBaseContext(android.content.Context base) {\n"
+                + "        super.attachBaseContext(base);\n"
+                + "        try { " + call + " } catch (Throwable axvMdErr) { }\n"
+                + "    }\n";
+        return code.substring(0, at) + method + code.substring(at);
+    }
+
+    /** M560：给项目的 Application 源文件注入 MultiDex.install（minSdk<21 时先注入，单 dex 够用则无影响）。
+     *  返回注入的 Application 全限定名；清单没有 Application 或源码里找不到时返回 null。 */
+    private String injectMultidexIntoApplication(java.util.List<File> files, String manifestText,
+                                                 String appPkg, StringBuilder log) {
+        String fqn = extractApplicationClass(manifestText, appPkg);
+        if (fqn == null) {
+            log.append("minSdk<21：清单没有 android:name Application → 不注入 MultiDex（单 dex 够用时无影响）\n");
+            return null;
+        }
+        int dot = fqn.lastIndexOf('.');
+        String simple = dot >= 0 ? fqn.substring(dot + 1) : fqn;
+        String pkg = dot >= 0 ? fqn.substring(0, dot) : "";
+        java.util.regex.Pattern pkgPat = java.util.regex.Pattern
+                .compile("(?m)^\\s*package\\s+" + java.util.regex.Pattern.quote(pkg) + "\\s*;");
+        java.util.regex.Pattern clsPat = java.util.regex.Pattern
+                .compile("\\bclass\\s+" + java.util.regex.Pattern.quote(simple) + "\\b");
+        for (File f : files) {
+            String p = f.getAbsolutePath().replace('\\', '/');
+            if (!p.endsWith("/" + simple + ".java")) continue;
+            try {
+                String code = readUtf8(f);
+                if (code == null) return null;
+                if (!pkg.isEmpty() && !pkgPat.matcher(code).find()) continue;
+                if (!clsPat.matcher(code).find()) continue;
+                if (code.contains("MultiDex.install(")) {
+                    log.append("MultiDex.install 已存在：").append(fqn).append("\n");
+                    return fqn;
+                }
+                String patched = addMultidexInstall(code);
+                if (patched == null) {
+                    log.append("⚠ 无法给 ").append(fqn).append(" 注入 attachBaseContext（结构未识别）\n");
+                    return fqn;
+                }
+                writeUtf8(f, patched);
+                log.append("已给 Application 注入 MultiDex.install：").append(fqn).append("\n");
+                return fqn;
+            } catch (Throwable t) {
+                log.append("注入 MultiDex 失败：").append(t).append("\n");
+                return fqn;
+            }
+        }
+        log.append("⚠ 清单声明的 Application 类 ").append(fqn).append(" 不在项目源码里（可能在 jar 中）→ 未注入 MultiDex\n");
+        return null;
+    }
+
+    /** M560：写 main-dex-list（Application + 内置 multidex 运行时的全部类）。返回写入的类数。 */
+    private static int writeMainDexList(File out, String appFqn, java.util.List<String> androidxJars) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        if (appFqn != null) names.add(appFqn.replace('.', '/') + ".class");
+        if (androidxJars != null) {
+            for (String j : androidxJars) {
+                if (!new File(j).getName().toLowerCase().contains("multidex")) continue;
+                try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(j)) {
+                    java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
+                    while (en.hasMoreElements()) {
+                        String n = en.nextElement().getName();
+                        if (!n.endsWith(".class")) continue;
+                        String cls = n.substring(0, n.length() - 6);
+                        if (cls.indexOf('/') < 0) continue;
+                        names.add(cls + ".class");
+                    }
+                } catch (Throwable ignored) { /* 单个 jar 读失败不阻断 */ }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String n : names) sb.append(n).append('\n');
+        try {
+            writeUtf8(out, sb.toString());
+        } catch (Throwable t) {
+            return 0;
+        }
+        return names.size();
+    }
+
     /** M506g：把清单里 android:targetSdkVersion 夹到 ≤ 33。Android 14（API 34）对 targetSdk≥34 的应用
      *  强制一批新约束（Context.registerReceiver 必须带 RECEIVER_EXPORTED/NOT_EXPORTED、前台服务类型、
      *  exact alarm 等）。第三方/遗留代码大量用 2 参 registerReceiver → 扫頁启动即 SecurityException 崩。
@@ -2517,7 +2706,7 @@ public class BuildApkHelper {
      *  换 aar 版本/加内置 androidx 后 java 没动会命中旧 dex → 漏编译（用户 12-01 指出）。
      *  源码仍每次全量进指纹（不变），只有「依赖真没变」才跳过。缓存文件自动换新名，旧缓存自然淘汰。 */
     private static String compileFingerprint(JSONArray javaSources, JSONArray resFiles, JSONArray libs,
-                                             java.util.List<String> androidxJars, File genDir) {
+                                             java.util.List<String> androidxJars, File genDir, int minSdk) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-1");
             java.util.List<String> js = new java.util.ArrayList<>();
@@ -2563,7 +2752,8 @@ public class BuildApkHelper {
                     if (ab != null) md.update(hexSha1(ab).getBytes(StandardCharsets.UTF_8));
                 }
             }
-            md.update("m505".getBytes(StandardCharsets.UTF_8)); // 版本戳：M505 指纹含 R.java（根因修缓存）——旧缓存（不同指纹/未含库 R/库 R 值可能错）永不命中，强制重编 + 打 AppCompatTheme 数组值日志
+            md.update("m560".getBytes(StandardCharsets.UTF_8)); // 版本戳：M560 注入 MultiDex.install / minSdk 进指纹
+            md.update(("md|" + minSdk).getBytes(StandardCharsets.UTF_8));
             // M504（根因修）：把生成的 R.java（app R + 20 个库 R）内容纳入指纹。
             //  之前 M482 把 R 标量补成真 ID、M503c 生成库 R，但指纹不看 genDir → 直接命中旧缓存 → 新 R 没编进 dex，
             //  dex 里 R$styleable.AppCompatTheme 数组还是旧 ID，跟新 resources.arsc 对不上 → 运行时报「not AppCompat theme」。

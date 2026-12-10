@@ -10,8 +10,8 @@ import type { BuildApkResult } from "@/lib/xml/native-apk";
 import { compileModeOf, installApk, shareApkFile } from "@/lib/xml/native-apk";
 import { androidJavaToolchain } from "@/lib/plugin/toolchains/android-java";
 import { nativeBridge } from "@/lib/xml/native-save";
-import { projectSaveRoot, readAppGradle } from "@/lib/xml/project-save";
-import { parseGradlePackage, parseGradleVersion } from "@/lib/xml/project-info";
+import { projectSaveRoot, readAppGradle, saveProjectFile } from "@/lib/xml/project-save";
+import { parseGradlePackage, parseGradleVersion, syncVersionConfig, parseJavaLevel } from "@/lib/xml/project-info";
 import { parseGradleDepsDetailed } from "@/lib/xml/gradle-deps";
 import { packageOf } from "@/lib/xml/new-project";
 import { collectProjectRes } from "@/lib/xml/res-collect";
@@ -473,6 +473,56 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
             pushBuildLog(true, tt("manifest 包名已对齐"), tt("manifest 里的 package 属性已从旧值改为 {p}（与 Java 源码一致）", { p: pkg }), undefined, undefined, undefined, "info");
           }
         }
+        // M559：版本号双向同步——build.gradle 与 AndroidManifest.xml 必须一致（用户 12-10 拍板）。
+        //   以前只读 gradle 传给 aapt2，清单里的旧 versionCode 不更新 → 装出来的版本号两边对不上
+        //   （2.61 事故：gradle 260 / 清单 261，APK 里是 260）。
+        let versionSync: { versionCode: number; versionName: string } = { versionCode: 1, versionName: "1.0" };
+        try {
+          const synced = syncVersionConfig(gradlePkg || "", manifestTextForBuild || "", /\.kts$/i.test(gradleRel));
+          versionSync = { versionCode: synced.versionCode, versionName: synced.versionName };
+          if (synced.notes.length) {
+            pushBuildLog(true, tt("版本号同步"), synced.notes.join("\n"), undefined, undefined, undefined, "info");
+          }
+          if (synced.changed && root) {
+            const gradleChanged = !!gradlePkg && synced.gradleText !== gradlePkg;
+            const manifestChanged = !!manifestTextForBuild && !!manifestInfo.rel && synced.manifestText !== manifestTextForBuild;
+            const writes: Promise<boolean>[] = [];
+            if (gradleChanged) writes.push(saveProjectFile(root, gradleRel, synced.gradleText));
+            if (manifestChanged) writes.push(saveProjectFile(root, manifestInfo.rel, synced.manifestText));
+            const wrote = writes.length ? await Promise.all(writes) : [];
+            if (gradleChanged) gradlePkg = synced.gradleText;
+            if (manifestChanged) manifestTextForBuild = synced.manifestText;
+            if (wrote.length && wrote.every(Boolean)) {
+              pushBuildLog(
+                true,
+                tt("版本号已同步写回项目文件"),
+                tt("versionCode={c}、versionName=\"{n}\"（build.gradle 与 AndroidManifest.xml 已一致）", {
+                  c: String(synced.versionCode),
+                  n: synced.versionName,
+                }),
+                undefined,
+                undefined,
+                undefined,
+                "info",
+              );
+            } else if (wrote.some((x) => !x)) {
+              pushBuildLog(
+                true,
+                tt("版本号写回失败（本次仍按同步值打包）"),
+                tt("项目目录不可写，请手动把两处都改成 versionCode={c}、versionName=\"{n}\"", {
+                  c: String(synced.versionCode),
+                  n: synced.versionName,
+                }),
+                undefined,
+                undefined,
+                undefined,
+                "info",
+              );
+            }
+          }
+        } catch (e) {
+          pushBuildLog(true, tt("版本号同步跳过（不影响打包）"), String(e), undefined, undefined, undefined, "info");
+        }
         if (!manifest && manifestTextForBuild) {
           manifest = parseManifestLauncher(manifestTextForBuild, pkg);
         }
@@ -631,13 +681,11 @@ export function useBuildApk(deps: UseBuildApkDeps): UseBuildApkReturn {
           bcPackages: buildConfigPackagesFromSources(javaSourcesForBuild),
           // M489：build.gradle 的 versionCode/versionName 传给设备端 → 生成 BuildConfig.java
           //   （SettingsActivity 这类同包引用 BuildConfig.VERSION_NAME/VERSION_CODE 的类才能编过）
-          ...(() => {
-            const gv = gradlePkg ? parseGradleVersion(gradlePkg) : { versionCode: null, versionName: null };
-            return {
-              versionCode: gv.versionCode ?? 1,
-              versionName: gv.versionName ?? "1.0",
-            };
-          })(),
+          // M559：版本号以同步后的值为准（build.gradle 与 manifest 已对齐）
+          versionCode: versionSync.versionCode || 1,
+          versionName: versionSync.versionName || "1.0",
+          // M559：Java 语言级别按项目 compileOptions 走（ECJ 上限 11）
+          javaLevel: parseJavaLevel(gradlePkg || ""),
         });
         setApkResult(r);
         if (r.ok) {

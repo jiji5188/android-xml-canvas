@@ -1926,6 +1926,12 @@ export const SRC_EN: SrcDict = {
   "安装到本机": "Install",
   "已生成 {name}（{kb} KB，{ms} ms）": "Built {name} ({kb} KB, {ms} ms)",
   "打包失败（{step}）": "Build failed ({step})",
+  "版本号同步": "Version sync",
+  "版本号已同步写回项目文件": "Version synced back to project files",
+  "versionCode={c}、versionName=\"{n}\"（build.gradle 与 AndroidManifest.xml 已一致）": "versionCode={c}, versionName=\"{n}\" (build.gradle and AndroidManifest.xml now match)",
+  "版本号写回失败（本次仍按同步值打包）": "Failed to write version back (this build still uses the synced values)",
+  "项目目录不可写，请手动把两处都改成 versionCode={c}、versionName=\"{n}\"": "Project folder not writable; please set versionCode={c} and versionName=\"{n}\" in both files manually",
+  "版本号同步跳过（不影响打包）": "Version sync skipped (build not affected)",
   // M216：编译模式提示（布局壳 vs 真编译）
   "已编译 {n} 个 Java 类并注入 dex": "Compiled {n} Java classes and injected dex",
   "项目没有 .java 文件，这是布局壳（不运行任何逻辑）": "No .java files found; this is a layout shell (no logic runs)",

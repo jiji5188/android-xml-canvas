@@ -168,3 +168,111 @@ export function removeGradleDep(text: string, coord: string): { ok: boolean; tex
 function esc(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+/** M559：从 AndroidManifest.xml 的 <manifest> 开标签读 android:versionCode / versionName。
+ *  只认 <manifest ...> 这一行的属性，避免把子元素里的同名属性当成清单版本。 */
+export function parseManifestVersion(xml: string): { versionCode: number | null; versionName: string | null } {
+  if (!xml) return { versionCode: null, versionName: null };
+  const m = /<manifest\b[^>]*>/i.exec(xml);
+  if (!m) return { versionCode: null, versionName: null };
+  const head = m[0];
+  const vc = /android:versionCode\s*=\s*"(\d+)"/i.exec(head);
+  const vn = /android:versionName\s*=\s*"([^"]*)"/i.exec(head);
+  return { versionCode: vc ? Number(vc[1]) : null, versionName: vn ? vn[1] : null };
+}
+
+/** M559：把 versionCode/versionName 写进 manifest 的 <manifest> 开标签（有则替换，无则插入）。 */
+export function setManifestVersion(xml: string, versionCode: number, versionName: string): string {
+  if (!xml) return xml;
+  let out = xml;
+  const setAttr = (src: string, name: "versionCode" | "versionName", val: string): string => {
+    const re = new RegExp(`(android:${name}\\s*=\\s*)"[^"]*"`, "i");
+    const hit = re.exec(src);
+    if (hit) {
+      const rep = `${hit[1]}"${val}"`;
+      return src.slice(0, hit.index) + rep + src.slice(hit.index + hit[0].length);
+    }
+    const m = /<manifest\b[^>]*>/i.exec(src);
+    if (!m) return src;
+    const tag = m[0];
+    const next = tag.endsWith("/>")
+      ? tag.replace(/\s*\/>$/, ` android:${name}="${val}"/>`)
+      : tag.replace(/>$/, ` android:${name}="${val}">`);
+    return src.slice(0, m.index) + next + src.slice(m.index + tag.length);
+  };
+  out = setAttr(out, "versionCode", String(versionCode));
+  out = setAttr(out, "versionName", String(versionName).replace(/"/g, ""));
+  return out;
+}
+
+export interface VersionSyncResult {
+  versionCode: number;
+  versionName: string;
+  gradleText: string;
+  manifestText: string;
+  /** 任一文件内容发生变化（需要写回磁盘） */
+  changed: boolean;
+  /** 同步说明，给构建日志用 */
+  notes: string[];
+}
+
+/** M559：build.gradle 与 AndroidManifest.xml 的 versionCode/versionName 双向同步。
+ *
+ *  规则（用户 12-10 拍板）：
+ *   · versionCode 取两边**较大值** —— 版本只能升不能降，否则系统会拒绝覆盖安装；
+ *   · versionName 优先用清单里的非空值，其次 gradle，再兜底 "1.0"；
+ *   · 某一边文件内容为空（项目里没有 / 没读到）就只同步另一边，不凭空造文件。
+ *
+ *  纯函数：只返回同步后的文本，落盘由调用方负责。
+ */
+export function syncVersionConfig(gradleText: string, manifestText: string, kts = false): VersionSyncResult {
+  const notes: string[] = [];
+  const gv = parseGradleVersion(gradleText || "");
+  const mv = parseManifestVersion(manifestText || "");
+  const codes = [gv.versionCode, mv.versionCode].filter((n): n is number => typeof n === "number" && n > 0);
+  const versionCode = codes.length ? Math.max(...codes) : 1;
+  const versionName =
+    (mv.versionName && mv.versionName.trim()) || (gv.versionName && gv.versionName.trim()) || "1.0";
+
+  if (gv.versionCode != null && mv.versionCode != null && gv.versionCode !== mv.versionCode) {
+    notes.push(`versionCode 不一致：build.gradle=${gv.versionCode} / manifest=${mv.versionCode} → 统一为 ${versionCode}`);
+  }
+  if (gv.versionName && mv.versionName && gv.versionName !== mv.versionName) {
+    notes.push(`versionName 不一致：build.gradle="${gv.versionName}" / manifest="${mv.versionName}" → 统一为 "${versionName}"`);
+  }
+
+  let gOut = gradleText || "";
+  if (gradleText) {
+    const r1 = setAppConfigField(gOut, "versionCode", String(versionCode), kts);
+    if (r1.ok) gOut = r1.text;
+    const r2 = setAppConfigField(gOut, "versionName", versionName, kts);
+    if (r2.ok) gOut = r2.text;
+    if (!r1.ok && !r2.ok) notes.push(`build.gradle 里没找到 versionCode/versionName 字段，未改动（${r1.msg || r2.msg || "?"}）`);
+  }
+
+  let mOut = manifestText || "";
+  if (manifestText) {
+    mOut = setManifestVersion(mOut, versionCode, versionName);
+  }
+
+  return {
+    versionCode,
+    versionName,
+    gradleText: gOut,
+    manifestText: mOut,
+    changed: gOut !== (gradleText || "") || mOut !== (manifestText || ""),
+    notes,
+  };
+}
+
+/** M559：从 build.gradle 读 Java 语言级别（sourceCompatibility / targetCompatibility），默认 11。
+ *  支持 `1.8` / `11` / `JavaVersion.VERSION_1_8` 写法；ECJ 上限是 11，超过 11 钳回 11，低于 8 钳到 8。 */
+export function parseJavaLevel(text: string): number {
+  const m = /(?:source|target)Compatibility\s*=?\s*(?:JavaVersion\.VERSION_)?["']?(\d+(?:\.\d+)?)["']?/i.exec(text || "");
+  if (!m) return 11;
+  const parts = m[1].split(".");
+  const v = parts.length > 1 ? Number(parts[1]) : Number(parts[0]);
+  if (!Number.isFinite(v) || v <= 0) return 11;
+  if (v < 8) return 8;
+  return v > 11 ? 11 : v;
+}

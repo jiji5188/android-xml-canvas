@@ -31,6 +31,8 @@ public class BuildApkHelper {
      *  apksig 只有在 minSdk<24 时才生成 v1(JAR) 签名；Android 7.0 以下系统不认 v2/v3 签名块，
      *  写死 24 会让 4.1/4.4 老 PDA 报「解析程序包时出现问题」装不上。 */
     private int minSdk = 16;
+    /** M559：ECJ 语言级别（项目 compileOptions，默认 11，上限 11） */
+    private int javaLevel = 11;
 
     /** M298：调试包默认签名（放在 /AndroidUIIDE/ 下，没有就自动生成） */
     private static final String DEBUG_KESTORE_NAME = "axv-debug.keystore";
@@ -59,6 +61,11 @@ public class BuildApkHelper {
             // M557：link 与签名都按项目真实 minSdkVersion 走（决定是否生成 v1 签名）
             int minSdkVersion = parseMinSdk(manifestText);
             this.minSdk = minSdkVersion;
+            // M559：targetSdk 同样按项目清单走（上限 33，M506g 兼容性约束）；
+            //   ECJ 语言级别按项目 compileOptions（上限 11，老设备/ECJ 都能吃）
+            int targetSdkVersion = clampTargetSdkNum(parseTargetSdk(manifestText));
+            int javaLevel = Math.max(8, Math.min(11, p.optInt("javaLevel", 11)));
+            this.javaLevel = javaLevel;
             // M286：JS 侧已把 provider 节点插进项目清单；只有合成清单的分支才需要 Java 侧再插一次
             boolean axvLog = p.optBoolean("axvLog", false);
             // M464（方案 A）：发布模式 = 不注壳 dex、不注 ShellActivity、不注运行日志 → APK 与 gradle 等价
@@ -199,7 +206,7 @@ public class BuildApkHelper {
             if (manifestText == null || manifestText.trim().isEmpty()) {
                 manContent = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
                         + "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"" + pkg + "\">\n"
-                        + "  <uses-sdk android:minSdkVersion=\"" + minSdkVersion + "\" android:targetSdkVersion=\"33\" />\n"
+                        + "  <uses-sdk android:minSdkVersion=\"" + minSdkVersion + "\" android:targetSdkVersion=\"" + targetSdkVersion + "\" />\n"
                         + "  <application android:label=\"" + xmlAttr(label) + "\">\n"
                         + "    <activity android:name=\"com.jiji.axv.shell.ShellActivity\" android:exported=\"true\">\n"
                         + "      <meta-data android:name=\"axv.layout\" android:value=\"" + xmlAttr(layout) + "\" />\n"
@@ -299,7 +306,7 @@ public class BuildApkHelper {
             linkArgs.add("-I"); linkArgs.add(fw.getAbsolutePath());
             linkArgs.add("--manifest"); linkArgs.add(man.getAbsolutePath());
             linkArgs.add("--min-sdk-version"); linkArgs.add(String.valueOf(minSdkVersion));
-            linkArgs.add("--target-sdk-version"); linkArgs.add("33");
+            linkArgs.add("--target-sdk-version"); linkArgs.add(String.valueOf(targetSdkVersion));
             linkArgs.add("--auto-add-overlay");
             linkArgs.add("--java"); linkArgs.add(genDir.getAbsolutePath());
             linkArgs.add("--custom-package"); linkArgs.add(pkg);
@@ -850,6 +857,29 @@ public class BuildApkHelper {
         return 16;
     }
 
+    /** M559：从项目清单解析 android:targetSdkVersion（没写返回 33）。 */
+    private static int parseTargetSdk(String manifestText) {
+        if (manifestText != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("android:targetSdkVersion\\s*=\\s*\"(\\d+)\"")
+                    .matcher(manifestText);
+            if (m.find()) {
+                try {
+                    return Integer.parseInt(m.group(1));
+                } catch (NumberFormatException ignored) {
+                    // 落到默认值
+                }
+            }
+        }
+        return 33;
+    }
+
+    /** M559：targetSdk 上限钳到 33（M506g：避开 API 34 的强制运行时约束），非法值回 33。 */
+    private static int clampTargetSdkNum(int v) {
+        if (v <= 0) return 33;
+        return Math.min(v, 33);
+    }
+
     private static String extractAppThemeName(String manifestText) {
         // M505：取 <application android:theme="@style/XXX"> 的 XXX；纯字符串，不用正则。
         if (manifestText == null) return null;
@@ -1069,7 +1099,7 @@ public class BuildApkHelper {
         // M245：source/target 回到 11。真正的阻塞是 javax.lang.model.SourceVersion 在
         // Android 运行时缺失（M244 的降到 8 没绕开，ECJ 无条件 link 该类）；现在该桩类
         // 随 compiler dex 一起进 APK，11 可以正常用。
-        java.util.Collections.addAll(ecjArgsList, "-source", "11", "-target", "11", "-nowarn",
+        java.util.Collections.addAll(ecjArgsList, "-source", String.valueOf(javaLevel), "-target", String.valueOf(javaLevel), "-nowarn",
                 "-encoding", "UTF-8", "-classpath", cp.toString(),
                 "-d", clsDir.getAbsolutePath());
         // M515：源码路径也纳入 -sourcepath（工程源码目录 + 生成目录）。即使个别设备上显式文件列表

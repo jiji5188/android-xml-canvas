@@ -44,6 +44,8 @@ export interface BuildApkInput {
   versionCode?: number;
   /** M489：versionName（从 build.gradle defaultConfig 解析；设备端生成 BuildConfig.VERSION_NAME 用，缺省 "1.0"） */
   versionName?: string;
+  /** M559：Java 语言级别（从项目 compileOptions 读，默认 11；ECJ 上限 11） */
+  javaLevel?: number;
   /** M286：是否注入「运行日志抽屉」（日志/生命周期/崩溃），默认 false */
   axvLog?: boolean;
   /** M464（方案 A）：发布包模式 = 不注壳 dex / 不注 ShellActivity / 不注日志抽屉 → APK 与 gradle 构建等价。默认 false（带壳，老行为） */

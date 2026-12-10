@@ -3094,7 +3094,7 @@ public class MainActivity extends Activity {
             Class<?> d8 = cl.loadClass("com.jiji.axv.compiler.D8Bridge");
             java.util.List<String> d8Log = new java.util.ArrayList<>();
             java.util.List<String> d8Args = new java.util.ArrayList<>();
-            d8Args.add("--release"); d8Args.add("--min-api"); d8Args.add("24");
+            d8Args.add("--release"); d8Args.add("--min-api"); d8Args.add("16"); // M558：16 → dex 035，老系统（API16）可装
             d8Args.add("--lib"); d8Args.add(androidJar.getAbsolutePath());
             d8Args.add("--output"); d8Args.add(dexDir.getAbsolutePath());
             for (String cf : classFiles) d8Args.add(cf);

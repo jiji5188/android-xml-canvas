@@ -1120,7 +1120,7 @@ public class BuildApkHelper {
         Class<?> d8 = cl.loadClass("com.jiji.axv.compiler.D8Bridge");
         java.util.List<String> d8Log = new java.util.ArrayList<>();
         java.util.List<String> d8Args = new java.util.ArrayList<>();
-        d8Args.add("--release"); d8Args.add("--min-api"); d8Args.add("24");
+        d8Args.add("--release"); d8Args.add("--min-api"); d8Args.add(String.valueOf(minSdk)); // M558：按项目 minSdk 出 dex（16 → dex 035，API16 可装）
         // M281：--lib 只能给「单个平台 jar」（android.jar）。以前把 cp.toString()（冒号串）
         // 整条塞给 --lib，R8 当成一个不存在的文件 → NoSuchFileException。修正：
         //   --lib 只传 android.jar；依赖 jar（项目 libs + androidx）当 R8 的「程序输入」一起 dex（R8 直接吃 jar/dex）

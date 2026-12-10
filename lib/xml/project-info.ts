@@ -10,6 +10,8 @@
 //       implementation('x')        Groovy 括号
 // 解析失败返回 null / 空数组，UI 层提示「没找到」，不猜。
 
+import { forceManifestPkg } from "./find-launcher";
+
 /** 提取 namespace / applicationId（两者分开：AGP 7 后 namespace 在 gradle，
  *  applicationId 决定包名，改包名两个都要动）。没找到对应项就 null。
  *  Groovy 里 key 前面是缩进空格，所以匹配时允许前面是空白/行首，
@@ -307,6 +309,53 @@ export function applyGradleVersionToManifest(
   const vn = gv.versionName ?? "1.0";
   const out = setManifestVersion(manifestText, vc, vn);
   return { text: out, changed: out !== manifestText, versionCode: vc, versionName: vn };
+}
+
+export interface PackageSyncResult {
+  text: string;
+  changed: boolean;
+  pkg: string | null;
+}
+
+/** 从 manifest 开标签上取 package="..."（不认子元素里的同名属性） */
+export function parseManifestPackage(text: string): string | null {
+  const open = text.match(/<manifest\b[^>]*>/i);
+  const scope = open ? open[0] : text;
+  const m = scope.match(/(?:android:)?package\s*=\s*["']([^"']+)["']/i);
+  return m ? m[1] : null;
+}
+
+/** M559c：以「刚保存的 manifest」为准，把包名同步到 build.gradle。
+ *  applicationId 总是跟着改；namespace 只在「原来 namespace == 旧 applicationId」时才改
+ *  （否则 namespace 是源码包名，跟 applicationId 本来就不同，不能一概覆盖）。 */
+export function applyManifestPackageToGradle(
+  gradleText: string,
+  manifestText: string,
+  kts = false,
+): PackageSyncResult {
+  const pkg = parseManifestPackage(manifestText);
+  if (!gradleText || !pkg) return { text: gradleText, changed: false, pkg };
+  const cur = parseGradlePackage(gradleText);
+  let out = gradleText;
+  const r1 = setAppConfigField(out, "applicationId", pkg, kts);
+  if (r1.ok) out = r1.text;
+  if (cur.namespace && cur.applicationId && cur.namespace === cur.applicationId) {
+    const r2 = setAppConfigField(out, "namespace", pkg, kts);
+    if (r2.ok) out = r2.text;
+  }
+  return { text: out, changed: out !== gradleText, pkg };
+}
+
+/** M559c：以「刚保存的 build.gradle」为准，把 applicationId（没就 namespace）写成 manifest 的 package。 */
+export function applyGradlePackageToManifest(
+  manifestText: string,
+  gradleText: string,
+): PackageSyncResult {
+  const gp = parseGradlePackage(gradleText || "");
+  const pkg = gp.applicationId || gp.namespace || null;
+  if (!manifestText || !pkg) return { text: manifestText, changed: false, pkg };
+  const r = forceManifestPkg(manifestText, pkg);
+  return { text: r.text, changed: r.changed, pkg };
 }
 
 /** M559：从 build.gradle 读 Java 语言级别（sourceCompatibility / targetCompatibility），默认 11。

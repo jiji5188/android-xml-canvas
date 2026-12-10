@@ -10,7 +10,7 @@
 import { nativeBridge, writeTextNative } from "./native-save";
 import { readBase64Queued, readTextQueued } from "./native-async";
 import type { SaveFileSpec } from "./save-as";
-import { applyManifestVersionToGradle, applyGradleVersionToManifest } from "./project-info";
+import { applyManifestVersionToGradle, applyGradleVersionToManifest, applyManifestPackageToGradle, applyGradlePackageToManifest } from "./project-info";
 
 /** res 在 Android 工程里的固定前缀 */
 export const RES_PREFIX = "app/src/main/res";
@@ -40,7 +40,7 @@ const MANIFEST_CANDIDATES = [
   "AndroidManifest.xml",
 ] as const;
 
-/** M559b：保存 manifest / build.gradle 后，把版本号单向同步到另一个文件（后编辑者为准）。
+/** M559b/c：保存 manifest / build.gradle 后，把版本号和包名单向同步到另一个文件（后编辑者为准）。
  *  失败静默（不能因为同步失败拖垮主保存）。 */
 async function syncVersionCounterpart(root: ProjectSaveRoot, rel: string, text: string): Promise<void> {
   const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
@@ -51,14 +51,17 @@ async function syncVersionCounterpart(root: ProjectSaveRoot, rel: string, text: 
     if (isManifest) {
       const g = await readAppGradle(root);
       if (!g) return;
-      const r = applyManifestVersionToGradle(g.text, text, /\.kts$/i.test(g.rel));
-      if (r.changed) await writeProjectText(root, g.rel, r.text);
+      const kts = /\.kts$/i.test(g.rel);
+      const rv = applyManifestVersionToGradle(g.text, text, kts);
+      const rp = applyManifestPackageToGradle(rv.text, text, kts);
+      if (rv.changed || rp.changed) await writeProjectText(root, g.rel, rp.text);
     } else {
       for (const cand of MANIFEST_CANDIDATES) {
         const m = await readProjectFile(root, cand);
         if (m != null) {
-          const r = applyGradleVersionToManifest(m, text);
-          if (r.changed) await writeProjectText(root, cand, r.text);
+          const rv = applyGradleVersionToManifest(m, text);
+          const rp = applyGradlePackageToManifest(rv.text, text);
+          if (rv.changed || rp.changed) await writeProjectText(root, cand, rp.text);
           break;
         }
       }

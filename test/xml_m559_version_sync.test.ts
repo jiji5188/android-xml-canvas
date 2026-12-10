@@ -9,6 +9,9 @@ import {
   parseJavaLevel,
   applyManifestVersionToGradle,
   applyGradleVersionToManifest,
+  parseManifestPackage,
+  applyManifestPackageToGradle,
+  applyGradlePackageToManifest,
 } from "@/lib/xml/project-info";
 
 const GRADLE = `android {
@@ -142,4 +145,52 @@ test("方向同步：已是同值 / 文件为空时 changed=false", () => {
   expect(applyGradleVersionToManifest(MANIFEST, same).changed).toBe(false);
   expect(applyManifestVersionToGradle("", MANIFEST).changed).toBe(false);
   expect(applyGradleVersionToManifest("", GRADLE).changed).toBe(false);
+});
+
+// M559c：包名也要双向同步（后编辑者为准）
+const GRADLE_PKG = `android {
+    namespace "com.momo.ReturnSystem2"
+    defaultConfig {
+        applicationId "com.momo.ReturnSystem2"
+        versionCode 261
+        versionName "2.61"
+    }
+}
+`;
+
+test("parseManifestPackage 只认开标签的 package", () => {
+  expect(parseManifestPackage(MANIFEST)).toBe("com.momo.ReturnSystem2");
+  expect(parseManifestPackage(`<manifest><meta-data package="x.y"/></manifest>`)).toBeNull();
+});
+
+test("applyManifestPackageToGradle：清单改包名 → applicationId + namespace 一起变", () => {
+  const man = MANIFEST.replace('package="com.momo.ReturnSystem2"', 'package="com.momo.ReturnSystem3"');
+  const r = applyManifestPackageToGradle(GRADLE_PKG, man);
+  expect(r.changed).toBe(true);
+  expect(r.pkg).toBe("com.momo.ReturnSystem3");
+  expect(r.text).toContain('applicationId "com.momo.ReturnSystem3"');
+  expect(r.text).toContain('namespace "com.momo.ReturnSystem3"');
+});
+
+test("applyManifestPackageToGradle：namespace≠applicationId 时不动 namespace", () => {
+  const g = GRADLE_PKG.replace('namespace "com.momo.ReturnSystem2"', 'namespace "com.momo.src"');
+  const man = MANIFEST.replace('package="com.momo.ReturnSystem2"', 'package="com.momo.ReturnSystem9"');
+  const r = applyManifestPackageToGradle(g, man);
+  expect(r.text).toContain('applicationId "com.momo.ReturnSystem9"');
+  expect(r.text).toContain('namespace "com.momo.src"');
+});
+
+test("applyGradlePackageToManifest：gradle 改包名 → 清单 package 跟着变", () => {
+  const g = GRADLE_PKG.replace(/com\.momo\.ReturnSystem2/g, "com.momo.ReturnSystem4");
+  const r = applyGradlePackageToManifest(MANIFEST, g);
+  expect(r.changed).toBe(true);
+  expect(r.pkg).toBe("com.momo.ReturnSystem4");
+  expect(r.text).toContain('package="com.momo.ReturnSystem4"');
+});
+
+test("包名同步：无包名 / 已一致时 changed=false", () => {
+  expect(applyManifestPackageToGradle(GRADLE_PKG, "").changed).toBe(false);
+  expect(applyGradlePackageToManifest(MANIFEST, "").changed).toBe(false);
+  expect(applyManifestPackageToGradle(GRADLE_PKG, MANIFEST).changed).toBe(false);
+  expect(applyGradlePackageToManifest(MANIFEST, GRADLE_PKG).changed).toBe(false);
 });

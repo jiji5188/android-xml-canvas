@@ -1302,7 +1302,7 @@ public class BuildApkHelper {
                 log.append("分块 dex：").append(chunkDexList.size()).append(" 个（全程 min-api ")
                         .append(minSdk).append("，不做 API modeling）\n");
                 File mainList = new File(root, "intermediates/main-dex-list.txt");
-                int listed = writeMainDexList(mainList, mdAppFqn, androidxJars);
+                int listed = writeMainDexList(mainList, mdAppFqn, androidxJars, classFiles, root);
                 log.append("main-dex-list：").append(listed).append(" 个类（Application + MultiDex 运行时）\n");
                 java.util.List<String> d8Args2 = new java.util.ArrayList<>(d8Base);
                 d8Args2.add("--main-dex-list"); d8Args2.add(mainList.getAbsolutePath());
@@ -2619,7 +2619,29 @@ public class BuildApkHelper {
                 if (!pkg.isEmpty() && !pkgPat.matcher(code).find()) continue;
                 if (!clsPat.matcher(code).find()) continue;
                 if (code.contains("MultiDex.install(")) {
-                    log.append("MultiDex.install 已存在：").append(fqn).append("\n");
+                    // M563：旧版（M560）注入的是直调 androidx.multidex.MultiDex.install —— 部分 ROM 的
+                    //   makeDexElements 签名不匹配会安装失败；换成自适配引导（AxvMultiDex 先试，失败再回退）。
+                    //   已包含 AxvMultiDex 的才是新版注入，直接跳过。
+                    if (code.contains("AxvMultiDex")) {
+                        log.append("MultiDex.install 已存在（含自适配引导）：").append(fqn).append("\n");
+                        return fqn;
+                    }
+                    String repl = "try { Class.forName(\"com.jiji.axv.rt.AxvMultiDex\")"
+                            + ".getMethod(\"install\", android.content.Context.class).invoke(null, this); }"
+                            + " catch (Throwable axvMdErr) { try { androidx.multidex.MultiDex.install(this); }"
+                            + " catch (Throwable axvMdErr2) { } }";
+                    String upgraded = code;
+                    if (upgraded.contains("androidx.multidex.MultiDex.install(this);")) {
+                        upgraded = upgraded.replace("androidx.multidex.MultiDex.install(this);", repl);
+                    } else if (upgraded.contains("MultiDex.install(this);")) {
+                        upgraded = upgraded.replace("MultiDex.install(this);", repl);
+                    }
+                    if (!upgraded.equals(code)) {
+                        writeUtf8(f, upgraded);
+                        log.append("旧版 MultiDex.install 已升级为自适配引导：").append(fqn).append("\n");
+                    } else {
+                        log.append("MultiDex.install 已存在但形式未识别（请检查）：").append(fqn).append("\n");
+                    }
                     return fqn;
                 }
                 String patched = addMultidexInstall(code);
@@ -2639,10 +2661,30 @@ public class BuildApkHelper {
         return null;
     }
 
-    /** M560：写 main-dex-list（Application + 内置 multidex 运行时的全部类）。返回写入的类数。 */
-    private static int writeMainDexList(File out, String appFqn, java.util.List<String> androidxJars) {
+    /** M560/M563：写 main-dex-list。
+     *  M563 关键修复：Dalvik 在 attachBaseContext 之前就校验 Application 类，引用到的内部类/同项目类
+     *  若在 secondary dex → 校验期找不到 → new-instance 指令被替换成抛错桩，multidex 装完也救不回来
+     *  （2.62 实测：NoClassDefFoundError GlobalApplication$1）。所以**整个项目包（含子包）的类都要进主 dex**。 */
+    private static int writeMainDexList(File out, String appFqn, java.util.List<String> androidxJars,
+                                        java.util.List<String> classFiles, File root) {
         java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
         if (appFqn != null) names.add(appFqn.replace('.', '/') + ".class");
+        // M563：项目包下所有类（含子包、内部类）都进主 dex
+        if (appFqn != null && classFiles != null && root != null) {
+            int dot = appFqn.lastIndexOf('.');
+            String pkgPath = (dot > 0 ? appFqn.substring(0, dot) : "").replace('.', '/');
+            if (!pkgPath.isEmpty()) {
+                String clsDirPath = new File(root, "intermediates/cls").getAbsolutePath().replace('\\', '/');
+                String sep = pkgPath + "/";
+                for (String cf : classFiles) {
+                    String p = cf.replace('\\', '/');
+                    String rel = p.startsWith(clsDirPath + "/") ? p.substring(clsDirPath.length() + 1) : p;
+                    if (rel.startsWith(sep) && rel.endsWith(".class")) {
+                        names.add(rel);
+                    }
+                }
+            }
+        }
         if (androidxJars != null) {
             for (String j : androidxJars) {
                 if (!new File(j).getName().toLowerCase().contains("multidex")) continue;

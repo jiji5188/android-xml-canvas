@@ -317,6 +317,12 @@ public class BuildApkHelper {
             //   vectorDrawables.useSupportLibrary=true 等价物就是这个 --no-version-vectors：
             //   不拆 v21、保留完整属性，API<21 上由 VectorDrawableCompat 接管解析。
             linkArgs.add("--no-version-vectors");
+            // M567：auto-versioning 还会把「含 API21+ 属性的 layout」拆成 layout-v21/，基础版被剥光——
+            //   android:backgroundTint（API21+）在 API16 上整个消失 → 按属性回退规则落到主题里的同名
+            //   item，表现为「组件写了颜色、真机却是主题色」（2.65 实测，aapt2 35 本地复现）。
+            //   --no-auto-version 关闭全部自动拆版：基础 layout 保留全部属性，API<21 上不认识的属性
+            //   由系统忽略（AppCompat 控件另有回填实现）。手工写的 values-v21 等限定符资源不受影响。
+            linkArgs.add("--no-auto-version");
             linkArgs.add("--auto-add-overlay");
             linkArgs.add("--java"); linkArgs.add(genDir.getAbsolutePath());
             linkArgs.add("--custom-package"); linkArgs.add(pkg);

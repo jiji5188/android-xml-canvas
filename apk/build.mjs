@@ -172,7 +172,7 @@ run(jbrExe("jar"), ["uf", "build/base.apk", "-C", "build/dex", "classes.dex"], a
   fs.mkdirSync(path.join(apk, "build/shelldex"), { recursive: true });
   run(jbrExe("java"), [
     "-cp", btExe("lib/d8.jar"), "com.android.tools.r8.D8",
-    "--lib", androidJar, "--min-api", "24", "--output", "build/shelldex",
+    "--lib", androidJar, "--min-api", "16", "--output", "build/shelldex",
     ...fs.readdirSync(path.join(apk, "build/shellcls"), { recursive: true })
       .filter((f) => String(f).endsWith(".class"))
       .map((f) => path.join("build/shellcls", String(f))),
@@ -201,6 +201,37 @@ run(jbrExe("jar"), ["uf", "build/base.apk", "-C", "build/dex", "classes.dex"], a
       .map((f) => path.join("build/signcls", String(f))),
     apksignerJar,
   ], apk);
+
+  // M561：legacy multidex 自适配引导（不能用 androidx.multidex——它只认一种 makeDexElements 签名，
+  //   原生 4.1.1 是两参版，国产 ROM 还有 List 版）。单独编成 035 dex，设备端打包时并进主 dex。
+  {
+    const rtSrc = [];
+    (function walk(dir) {
+      if (!fs.existsSync(dir)) return;
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.name.endsWith(".java")) rtSrc.push(p);
+      }
+    })(path.join(apk, "rt-src"));
+    if (rtSrc.length > 0) {
+      fs.mkdirSync(path.join(apk, "build/rtcls"), { recursive: true });
+      run(jbrExe("javac"), [
+        "--release", "11", "-encoding", "UTF-8", "-classpath", androidJar,
+        "-d", "build/rtcls", ...rtSrc,
+      ], apk);
+      fs.mkdirSync(path.join(apk, "build/rtdex"), { recursive: true });
+      run(jbrExe("java"), [
+        "-cp", btExe("lib/d8.jar"), "com.android.tools.r8.D8",
+        "--lib", androidJar, "--min-api", "16", "--output", "build/rtdex",
+        ...fs.readdirSync(path.join(apk, "build/rtcls"), { recursive: true })
+          .filter((f) => String(f).endsWith(".class"))
+          .map((f) => path.join("build/rtcls", String(f))),
+      ], apk);
+      const gzrt = (src, dst) => fs.writeFileSync(dst, zlib.gzipSync(fs.readFileSync(src), { level: 9 }));
+      gzrt(path.join(apk, "build/rtdex/classes.dex"), path.join(apk, "build/axvrt.bin.gz"));
+    }
+  }
 
   // M192c：两个 dex 必须 gzip 后再进 assets。
   //  原因：华为/荣耀这类 ROM 的安装扫描在「扫描校验」阶段会拒掉「APK 内含 dex 可执行
@@ -281,6 +312,7 @@ run(process.execPath, [path.join(apk, "append-assets.mjs"), path.join(apk, "buil
   "--add", path.join(apk, "lib", "arm64-v8a", "libaapt2.so"), "lib/arm64-v8a/libaapt2.so",
   "--add", fwStub, "assets/fw/framework-res-stub.apk.gz",
   "--add", path.join(apk, "build", "shell.bin.gz"), "assets/shell/shell.bin.gz",
+  "--add", path.join(apk, "build", "axvrt.bin.gz"), "assets/shell/axvrt.bin.gz",
   "--add", path.join(apk, "build", "signer.bin.gz"), "assets/apksig/signer.bin.gz",
   ...fs.readdirSync(path.join(apk, "build", "compiler"))
     // M228 回退：放弃「按需下载」方案 → 编译器内置，默认全部打进 APK（离线可编译）。

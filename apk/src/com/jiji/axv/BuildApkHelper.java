@@ -556,12 +556,29 @@ public class BuildApkHelper {
             }
             step = "package";
             // M464（方案 A）：发布模式不注壳 dex → APK 里只有用户代码 + 库，与 gradle 构建等价
+            byte[] shellDex = releaseMode ? null : readAssetGz("shell/shell.bin.gz");
+            byte[] rtDex = readAssetGz("shell/axvrt.bin.gz");
+            // M561：API<21 没有原生 multidex，Dalvik 只加载 classes.dex —— 壳 dex / multidex 引导类
+            //   若单独占 classes.dex，项目 Application（清单 android:name，含 attachBaseContext）
+            //   就落在 classes2+ 永远加载不到 → 启动即 ClassNotFoundException。
+            //   这里把这些小 dex 全并进主 dex（两种模式都要，发布包的 Application 也调引导类）。
+            if (minSdk < 21 && !extraDex.isEmpty() && (shellDex != null || rtDex != null)) {
+                java.util.List<byte[]> parts = new java.util.ArrayList<>();
+                if (shellDex != null) parts.add(shellDex);
+                if (rtDex != null) parts.add(rtDex);
+                parts.add(extraDex.get(0));
+                byte[] merged = mergeDexes(root, parts, log);
+                shellDex = null;
+                extraDex.set(0, merged);
+                log.append("minSdk=").append(minSdk).append("（<21）：壳/引导 dex 已并入主 dex（")
+                        .append(parts.size()).append(" 份合成 classes.dex）\n");
+            }
             if (releaseMode) {
                 ApkPack.addDexAndAlign(unsigned, null, extraDex, packed);
                 log.append("发布包模式：未注入壳 dex，仅打包 ").append(extraDex.size()).append(" 个项目 dex，打包后 ")
                         .append(packed.length()).append(" 字节\n");
             } else {
-                ApkPack.addDexAndAlign(unsigned, readAssetGz("shell/shell.bin.gz"), extraDex, packed);
+                ApkPack.addDexAndAlign(unsigned, shellDex, extraDex, packed);
                 log.append("注入壳 dex + ").append(extraDex.size()).append(" 个项目 dex，打包后 ")
                         .append(packed.length()).append(" 字节\n");
             }
@@ -1222,43 +1239,74 @@ public class BuildApkHelper {
                 // 清掉可能残留的半个 dex 输出，避免混入上次产物
                 File[] stale = dexDir.listFiles();
                 if (stale != null) for (File sf : stale) { if (sf.getName().matches("classes\\d*\\.dex")) sf.delete(); }
-                // D8（R8 8.x）要求 main-dex-list 只接「DEX 输入」（class 输入已弃用，直接报错），
-                //  所以要两阶：①min-api 21 先出多 dex（>=21 自动拆）②dex 输入 + min-api 16 + main-dex-list
-                //  重切出 legacy multidex 布局（dex 035，API16 可装）。
-                File stage1 = new File(root, "intermediates/dex_stage1");
-                deleteRec(stage1);
-                stage1.mkdirs();
-                java.util.List<String> baseStage1 = new java.util.ArrayList<>();
-                for (int i = 0; i < d8Base.size(); i++) {
-                    String a = d8Base.get(i);
-                    if ("--min-api".equals(a) && i + 1 < d8Base.size()) {
-                        baseStage1.add(a); baseStage1.add("21"); i++;
-                    } else if ("--output".equals(a) && i + 1 < d8Base.size()) {
-                        baseStage1.add(a); baseStage1.add(stage1.getAbsolutePath()); i++;
-                    } else {
-                        baseStage1.add(a);
+                // M562：legacy multidex 必须**全程 min-api 16**。
+                //  教训（2.61 实包验证）：D8 在 --min-api 21 时做 API modeling，会把
+                //  `if (SDK_INT >= 21) ctx.getDrawable(id)` 这类守卫**直接折叠掉**，
+                //  第一阶出来的 dex 拿到 4.x 上就 NoSuchMethodError（ContextCompat 崩）。
+                //  main-dex-list 又只接「DEX 输入」（8.x 已弃用 class 输入），所以改成：
+                //  ①按输入单元分块、每块 min-api 16 单独 dex（某块仍超 64K 字段就二分重试）
+                //  ②把这些 dex 当输入 + main-dex-list，再 min-api 16 重切成 legacy multidex 布局
+                File chunkRoot = new File(root, "intermediates/dex_chunks");
+                deleteRec(chunkRoot);
+                chunkRoot.mkdirs();
+                java.util.LinkedList<java.util.List<String>> queue = new java.util.LinkedList<>();
+                queue.add(new java.util.ArrayList<>(progInputs));
+                java.util.List<String> chunkDexList = new java.util.ArrayList<>();
+                int chunkSeq = 0;
+                boolean chunkOk = true;
+                while (!queue.isEmpty()) {
+                    java.util.List<String> units = queue.poll();
+                    File outC = new File(chunkRoot, "c" + (chunkSeq++));
+                    outC.mkdirs();
+                    java.util.List<String> a = new java.util.ArrayList<>(d8Base);
+                    for (int i = 0; i < a.size(); i++) {
+                        if ("--output".equals(a.get(i)) && i + 1 < a.size()) { a.set(i + 1, outC.getAbsolutePath()); }
                     }
+                    a.addAll(units);
+                    java.util.List<String> lg = new java.util.ArrayList<>();
+                    boolean okC = Boolean.valueOf((Boolean) d8Method.invoke(null, a.toArray(new String[0]), lg));
+                    if (okC) {
+                        File[] outs = outC.listFiles();
+                        if (outs != null) {
+                            java.util.Arrays.sort(outs, (x, y) -> x.getName().compareTo(y.getName()));
+                            for (File f : outs) if (f.getName().endsWith(".dex")) chunkDexList.add(f.getAbsolutePath());
+                        }
+                        continue;
+                    }
+                    String chunkReason = String.join("\n", lg);
+                    boolean chunkTooMany = chunkReason.contains("Cannot fit") || chunkReason.contains("65536") || chunkReason.contains("fields:");
+                    if (chunkTooMany && units.size() > 1) {
+                        // 按文件体积大致对半分，继续尝试
+                        long totalBytes = 0;
+                        for (String u : units) totalBytes += new File(u).length();
+                        long acc = 0;
+                        int cut = 1;
+                        for (int i = 0; i < units.size() - 1; i++) {
+                            acc += new File(units.get(i)).length();
+                            if (acc * 2 >= totalBytes) { cut = i + 1; break; }
+                            cut = i + 2;
+                        }
+                        if (cut < 1) cut = 1;
+                        if (cut >= units.size()) cut = units.size() - 1;
+                        queue.add(new java.util.ArrayList<>(units.subList(0, cut)));
+                        queue.add(new java.util.ArrayList<>(units.subList(cut, units.size())));
+                        continue;
+                    }
+                    logRaw(log, chunkReason, 40);
+                    chunkOk = false;
+                    break;
                 }
-                baseStage1.addAll(progInputs);
-                java.util.List<String> d8LogA = new java.util.ArrayList<>();
-                boolean okA = Boolean.valueOf((Boolean) d8Method.invoke(null, baseStage1.toArray(new String[0]), d8LogA));
-                if (!okA) {
-                    logRaw(log, String.join("\n", d8LogA), 40);
-                    throw new IOException("legacy multidex 第一阶段（class→dex）失败，见上面 D8 日志");
+                if (!chunkOk) {
+                    throw new IOException("legacy multidex 分块 dex（min-api " + minSdk + "）失败，见上面 D8 日志");
                 }
-                File[] stageDex = stage1.listFiles();
-                java.util.List<String> stageDexList = new java.util.ArrayList<>();
-                if (stageDex != null) {
-                    java.util.Arrays.sort(stageDex, (x, y) -> x.getName().compareTo(y.getName()));
-                    for (File sf : stageDex) if (sf.getName().endsWith(".dex")) stageDexList.add(sf.getAbsolutePath());
-                }
-                log.append("第一阶段 dex：").append(stageDexList.size()).append(" 个（min-api 21）\n");
+                log.append("分块 dex：").append(chunkDexList.size()).append(" 个（全程 min-api ")
+                        .append(minSdk).append("，不做 API modeling）\n");
                 File mainList = new File(root, "intermediates/main-dex-list.txt");
                 int listed = writeMainDexList(mainList, mdAppFqn, androidxJars);
                 log.append("main-dex-list：").append(listed).append(" 个类（Application + MultiDex 运行时）\n");
                 java.util.List<String> d8Args2 = new java.util.ArrayList<>(d8Base);
                 d8Args2.add("--main-dex-list"); d8Args2.add(mainList.getAbsolutePath());
-                d8Args2.addAll(stageDexList);
+                d8Args2.addAll(chunkDexList);
                 java.util.List<String> d8Log2 = new java.util.ArrayList<>();
                 d8Ok = Boolean.valueOf((Boolean) d8Method.invoke(null, d8Args2.toArray(new String[0]), d8Log2));
                 if (!d8Ok) logRaw(log, String.join("\n", d8Log2), 40);
@@ -1271,6 +1319,22 @@ public class BuildApkHelper {
         File[] dexFiles = dexDir.listFiles();
         if (dexFiles == null) dexFiles = new File[0];
         java.util.Arrays.sort(dexFiles, (a, b) -> a.getName().compareTo(b.getName()));
+        // M561：minSdk<21 时所有 dex 必须是 035（Dalvik 不认 037/038/039）。壳 dex 已由 build.mjs 改用
+        //   --min-api 16 生成；这里再拓一道，出 037 宁可报错也不要发包（那种包在 4.x 上会说「安装包损坏」）
+        if (minSdk < 21) {
+            for (File df : dexFiles) {
+                if (!df.getName().matches("classes\\d*\\.dex")) continue;
+                byte[] head = new byte[8];
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(df)) {
+                    if (fis.read(head) != 8) continue;
+                }
+                int ver = ((head[4] - '0') * 100) + ((head[5] - '0') * 10) + (head[6] - '0');
+                if (head[0] == 'd' && ver > 35) {
+                    throw new IOException("dex 版本 " + new String(head, 4, 3) + "（" + df.getName()
+                            + "）与 minSdk=" + minSdk + " 不兼容（Dalvik 只认 035）—— 已中止打包");
+                }
+            }
+        }
         // 护栏（同 M211）：≤ 12MB/个、总 ≤ 40MB、dex 魔数
         long total = 0;
         int n = 0;
@@ -1288,6 +1352,62 @@ public class BuildApkHelper {
         if (n > 0) writeDexCache(cacheFile, dexFiles);
         // M254：java:<classes>:<dex>，UI 才能说「编译了 N 个类、注入 M 个 dex」
         return "java:" + classFiles.size() + ":" + n;
+    }
+
+    // ===== M561：带壳打包时把壳 dex / multidex 引导 dex 并进主 dex（API<21 必需） =====
+    /** 把多份 dex 合并成一个（D8 dex 输入合并）。失败直接抛，避免产出「装得上但一开就崩」的包。 */
+    private byte[] mergeDexes(File root, java.util.List<byte[]> parts, StringBuilder log) throws IOException {
+        File compDir = ensureCompiler();
+        File dir = new File(root, "intermediates/shell_merge");
+        deleteRec(dir);
+        File inD = new File(dir, "in"); inD.mkdirs();
+        File outD = new File(dir, "out"); outD.mkdirs();
+        java.util.List<String> inputs = new java.util.ArrayList<>();
+        for (int i = 0; i < parts.size(); i++) {
+            File f = new File(inD, "part" + i + ".dex");
+            writeBytes(f, parts.get(i));
+            inputs.add(f.getAbsolutePath());
+        }
+        try {
+            // M561：壳/引导 dex 若是新版（037+）与 minSdk<16 不兼容，D8 会拒收；提前给可读的错
+            if (minSdk < 21) {
+                for (int i = 0; i < parts.size(); i++) {
+                    byte[] p = parts.get(i);
+                    if (p.length >= 7 && p[0] == 'd' && p[4] > '0' + 3) {
+                        throw new IOException("内置 dex 版本 " + new String(p, 4, 3)
+                                + " 与 minSdk=" + minSdk + " 不兼容（Dalvik 只认 035）—— 请更新 axv 到含 M561 的版本");
+                    }
+                }
+            }
+            java.lang.ClassLoader cl = compilerLoader(compDir);
+            Class<?> d8 = cl.loadClass("com.jiji.axv.compiler.D8Bridge");
+            java.lang.reflect.Method m = d8.getMethod("dex", String[].class, java.util.List.class);
+            java.util.List<String> lg = new java.util.ArrayList<>();
+            java.util.List<String> args = new java.util.ArrayList<>();
+            args.add("--release");
+            args.add("--min-api"); args.add(String.valueOf(minSdk));
+            args.add("--lib"); args.add(new File(compDir, "android.jar").getAbsolutePath());
+            args.add("--output"); args.add(outD.getAbsolutePath());
+            args.addAll(inputs);
+            boolean ok = Boolean.valueOf((Boolean) m.invoke(null, args.toArray(new String[0]), lg));
+            if (!ok) {
+                logRaw(log, String.join("\n", lg), 30);
+                throw new IOException("壳/引导 dex 与主 dex 合并失败（见上方 D8 日志）");
+            }
+            File[] outs = outD.listFiles();
+            File pick = null;
+            if (outs != null) {
+                for (File f : outs) if (f.getName().equals("classes.dex")) pick = f;
+                if (pick == null && outs.length == 1 && outs[0].getName().endsWith(".dex")) pick = outs[0];
+            }
+            byte[] merged = pick == null ? null : readFile(pick);
+            if (merged == null || merged.length < 8) throw new IOException("合并后没有产出 dex");
+            return merged;
+        } catch (IOException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new IOException("dex 合并异常：" + t.getMessage(), t);
+        }
     }
 
     // ===== 编译器管理 =====
@@ -2446,14 +2566,19 @@ public class BuildApkHelper {
      *  已有 attachBaseContext → 在 super 调用后插；没有 → 新写一个方法（插在类体开头）。
      *  结构识别不了返回 null（调用方会在 multidex 重试时给明确报错）。 */
     private static String addMultidexInstall(String code) {
-        String call = "androidx.multidex.MultiDex.install(this);";
+        // M561：先试自适配引导（ROM 的 makeDexElements 签名各异，androidx.multidex 只认一种）；
+        //   反射调，避免 ECJ 编译期找不到该类。引导类由打包时合并进主 dex，两种模式都有。
+        String call = "try { Class.forName(\"com.jiji.axv.rt.AxvMultiDex\")"
+                + ".getMethod(\"install\", android.content.Context.class).invoke(null, this); }"
+                + " catch (Throwable axvMdErr) { try { androidx.multidex.MultiDex.install(this); }"
+                + " catch (Throwable axvMdErr2) { } }";
         int ab = code.indexOf("attachBaseContext");
         if (ab >= 0) {
             int sup = code.indexOf("super.attachBaseContext", ab);
             if (sup < 0) return null;
             int semi = code.indexOf(';', sup);
             if (semi < 0) return null;
-            String ins = "\n        try { " + call + " } catch (Throwable axvMdErr) { }";
+            String ins = "\n        " + call;
             return code.substring(0, semi + 1) + ins + code.substring(semi + 1);
         }
         java.util.regex.Matcher m = java.util.regex.Pattern
@@ -2464,7 +2589,7 @@ public class BuildApkHelper {
                 + "    @Override\n"
                 + "    protected void attachBaseContext(android.content.Context base) {\n"
                 + "        super.attachBaseContext(base);\n"
-                + "        try { " + call + " } catch (Throwable axvMdErr) { }\n"
+                + "        " + call + "\n"
                 + "    }\n";
         return code.substring(0, at) + method + code.substring(at);
     }

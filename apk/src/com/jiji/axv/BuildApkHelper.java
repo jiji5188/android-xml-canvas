@@ -1040,6 +1040,12 @@ public class BuildApkHelper {
         String mdAppFqn = null;
         if (minSdk < 21) {
             mdAppFqn = injectMultidexIntoApplication(files, buildManifestText, appPkg, log);
+            // M564：API<21 上 androidx.appcompat 的 vector 资源需显式开启。
+            //   AppCompatDrawableManager.checkVectorDrawableSetup 探针会加载 abc_vector_test（vector XML），
+            //   未开启时走平台 loadDrawable → API16 不认 <vector> → NotFoundException 启动即崩（2.63 实测）。
+            //   开启后 AppCompatActivity.getResources() 会包 VectorEnabledTintResources，
+            //   vector XML 交由 VectorDrawableCompat 解析（VdcInflateDelegate）。反射调，无 appcompat 也安全。
+            injectVectorCompat(files, buildManifestText, appPkg, log);
         }
         java.util.List<String> rFiles = new java.util.ArrayList<>();
         if (genDir != null && genDir.isDirectory()) {
@@ -2659,6 +2665,93 @@ public class BuildApkHelper {
         }
         log.append("⚠ 清单声明的 Application 类 ").append(fqn).append(" 不在项目源码里（可能在 jar 中）→ 未注入 MultiDex\n");
         return null;
+    }
+
+    /** M564：给 Application 注入 vector 资源兼容开关（API<21 + appcompat 项目必需）。
+     *  已有 attachBaseContext → 在 super 调用后插；没有 → 新写一个；识别不了仅告警不阻断。
+     *  必须在 Multidex 注入之后跑（会复用它合成/识别出的 attachBaseContext）。 */
+    private void injectVectorCompat(java.util.List<File> files, String manifestText,
+                                    String appPkg, StringBuilder log) {
+        String fqn = extractApplicationClass(manifestText, appPkg);
+        if (fqn == null) {
+            log.append("M564：清单没有 android:name Application → 未注入 vector 兼容开关（无 appcompat 或无向量场景不影响）\n");
+            return;
+        }
+        int dot = fqn.lastIndexOf('.');
+        String simple = dot >= 0 ? fqn.substring(dot + 1) : fqn;
+        String pkg = dot >= 0 ? fqn.substring(0, dot) : "";
+        java.util.regex.Pattern pkgPat = java.util.regex.Pattern
+                .compile("(?m)^\\s*package\\s+" + java.util.regex.Pattern.quote(pkg) + "\\s*;");
+        java.util.regex.Pattern clsPat = java.util.regex.Pattern
+                .compile("\\bclass\\s+" + java.util.regex.Pattern.quote(simple) + "\\b");
+        for (File f : files) {
+            String p = f.getAbsolutePath().replace('\\', '/');
+            if (!p.endsWith("/" + simple + ".java")) continue;
+            try {
+                String code = readUtf8(f);
+                if (code == null) return;
+                if (!pkg.isEmpty() && !pkgPat.matcher(code).find()) continue;
+                if (!clsPat.matcher(code).find()) continue;
+                if (code.contains("setCompatVectorFromResourcesEnabled")) {
+                    log.append("M564：vector 兼容开关已存在：").append(fqn).append("\n");
+                    return;
+                }
+                // 反射调：项目没引 appcompat 时编译期类型不存在，直调会 ECJ 报错；try/catch 兼运行期 NoClassDefFoundError
+                String call = "try { Class.forName(\"androidx.appcompat.app.AppCompatDelegate\")"
+                        + ".getMethod(\"setCompatVectorFromResourcesEnabled\", boolean.class)"
+                        + ".invoke(null, Boolean.TRUE); } catch (Throwable axvVecErr) { }";
+                String patched;
+                int ab = code.indexOf("attachBaseContext");
+                if (ab >= 0) {
+                    int sup = code.indexOf("super.attachBaseContext", ab);
+                    if (sup < 0) {
+                        log.append("⚠ M564：").append(fqn).append(" 有 attachBaseContext 但无 super 调用，未注入\n");
+                        return;
+                    }
+                    int semi = code.indexOf(';', sup);
+                    if (semi < 0) {
+                        log.append("⚠ M564：").append(fqn).append(" attachBaseContext 结构未识别，未注入\n");
+                        return;
+                    }
+                    // M564：AppCompatDelegate 类在 secondary dex（main-dex-list 只收项目包 + multidex jar），
+                    //   必须等 MultiDex.install 装完再反射。插到 multidex 调用语句之后：
+                    //   ① 新版引导的完整尾部（含外层 }）；② 用户自己的 MultiDex.install(this);；③ 都没有则紧跟 super。
+                    int ins = semi + 1;
+                    String mdAnchor = "catch (Throwable axvMdErr2) { } }";
+                    int mdEnd = code.indexOf(mdAnchor, semi);
+                    if (mdEnd >= 0) {
+                        ins = mdEnd + mdAnchor.length();
+                    } else {
+                        String simpleMd = "MultiDex.install(this);";
+                        int mi = code.indexOf(simpleMd, semi);
+                        if (mi >= 0) ins = mi + simpleMd.length();
+                    }
+                    patched = code.substring(0, ins) + "\n        " + call + code.substring(ins);
+                } else {
+                    java.util.regex.Matcher m = java.util.regex.Pattern
+                            .compile("(class\\s+\\w+[^{]*\\{)").matcher(code);
+                    if (!m.find()) {
+                        log.append("⚠ M564：").append(fqn).append(" 类体未识别，未注入\n");
+                        return;
+                    }
+                    int at = m.end();
+                    String method = "\n\n    // M564：API<21 上让 appcompat 支持 vector 资源（探针 abc_vector_test 否则启动即崩）\n"
+                            + "    @Override\n"
+                            + "    protected void attachBaseContext(android.content.Context base) {\n"
+                            + "        super.attachBaseContext(base);\n"
+                            + "        " + call + "\n"
+                            + "    }\n";
+                    patched = code.substring(0, at) + method + code.substring(at);
+                }
+                writeUtf8(f, patched);
+                log.append("M564：已注入 vector 资源兼容开关（API<21）：").append(fqn).append("\n");
+                return;
+            } catch (Throwable t) {
+                log.append("⚠ M564 注入异常 ").append(fqn).append("：").append(t).append("\n");
+                return;
+            }
+        }
+        log.append("⚠ M564：找不到 Application 源文件 ").append(fqn).append("，未注入 vector 兼容开关\n");
     }
 
     /** M560/M563：写 main-dex-list。

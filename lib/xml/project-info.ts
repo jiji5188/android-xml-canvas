@@ -369,3 +369,13 @@ export function parseJavaLevel(text: string): number {
   if (v < 8) return 8;
   return v > 11 ? 11 : v;
 }
+
+/** M566：老设备（Android 4.x）包名兼容检查。
+ *  实测（i6200S / Android 4.1.2）：包名段含数字时安装器报「该数据包似乎已损坏」——
+ *  com.momo.ReturnSystem2 装不上，改成 com.momo.ReturnSystem 后一次成功。
+ *  返回含数字的包名段列表；minSdk 未知或 >= 21 时返回空（现代项目不提示，避免误报）。 */
+export function pkgDigitSegments(pkg: string, minSdk: number | null): string[] {
+  const name = (pkg || "").trim();
+  if (!name || minSdk === null || !(minSdk < 21)) return [];
+  return name.split(".").filter((seg) => /\d/.test(seg));
+}

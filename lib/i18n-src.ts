@@ -1596,6 +1596,8 @@ export const SRC_EN: SrcDict = {
   "待加": "pending",
   // M418：项目属性页优化（库名补全 / 折叠摘要 / settings 仓库展示）
   "已补全为 {c}": "Completed to {c}",
+  // M566：老设备包名数字检查
+  "老设备兼容：包名含数字（{l}），Android 4.x 可能安装失败，建议改成纯字母。": "Old-device compatibility: package name has digits ({l}); Android 4.x may fail to install. Use letters only.",
   "{n} 项": "{n} entries",
   "{n} 个模块": "{n} modules",
   "settings.gradle 里声明的仓库（只读）": "Repositories declared in settings.gradle (read-only)",

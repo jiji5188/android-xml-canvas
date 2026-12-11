@@ -14,7 +14,7 @@ import { DEFAULT_ICON_URL } from "@/lib/xml/default-icon";
 import { LIBRARY_CATALOG } from "@/lib/xml/library-catalog";
 import type { WsProject } from "@/lib/xml/workspace";
 import { readAppName, setAppName } from "@/lib/xml/project-rename";
-import { addGradleDep, listGradleDeps, parseGradlePackage, removeGradleDep, setAppConfigField, setGradlePackage, type AppConfigField } from "@/lib/xml/project-info";
+import { addGradleDep, listGradleDeps, parseGradlePackage, pkgDigitSegments, removeGradleDep, setAppConfigField, setGradlePackage, type AppConfigField } from "@/lib/xml/project-info";
 import {
   parseSettingsModules,
   parseGradleProperties,
@@ -305,6 +305,12 @@ export function ProjectPropsDialog(p: ProjectPropsDialogProps) {
   }, [p.source, p.item.name]);
 
   const deps = useMemo(() => (gradle ? listGradleDeps(gradle.text) : []), [gradle]);
+
+  // M566：老设备（minSdk<21）包名含数字警告（实测 Android 4.x 装不上 ReturnSystem2 这类带数字包名）
+  const pkgDigitSegs = useMemo(() => {
+    const m = parseInt((gradleForm.minSdk || "").trim(), 10);
+    return pkgDigitSegments(pkg, Number.isFinite(m) ? m : null);
+  }, [pkg, gradleForm.minSdk]);
 
   // M418：折叠摘要用计数（gradle.properties 有效键值行数）
   const propsCount = useMemo(
@@ -676,6 +682,11 @@ export function ProjectPropsDialog(p: ProjectPropsDialogProps) {
                   onChange={(e) => setPkg(e.target.value)}
                 />
                 {pkgWarn ? <div className="axv-saveas-hint axv-pkg-warn">{pkgWarn}</div> : null}
+                {pkgDigitSegs.length ? (
+                  <div className="axv-saveas-hint axv-pkg-warn">
+                    {tt("老设备兼容：包名含数字（{l}），Android 4.x 可能安装失败，建议改成纯字母。", { l: pkgDigitSegs.join("、") })}
+                  </div>
+                ) : null}
               </label>
 
               {/* M371 摘要（只读：模块/编译标记/构建插件/仓库）+ M387 表单（可改：SDK/版本） */}

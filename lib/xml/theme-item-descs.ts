@@ -58,10 +58,15 @@ export const THEME_ITEM_DESCS: ThemeItemDesc[] = [
   { attr: "textBodyLarge", desc: "大号正文样式", type: "text" }, // i18n-ignore
   { attr: "textBodyMedium", desc: "中号正文样式", type: "text" }, // i18n-ignore
   { attr: "textBodySmall", desc: "小号正文样式", type: "text" }, // i18n-ignore
-  // —— 系统窗口 ——
-  { attr: "android:statusBarColor", desc: "状态栏颜色", type: "color" }, // i18n-ignore
-  { attr: "android:navigationBarColor", desc: "导航栏颜色", type: "color" }, // i18n-ignore
-  { attr: "android:windowLightStatusBar", desc: "状态栏深色文字", type: "bool" }, // i18n-ignore
+  // —— 系统窗口（注意括号里的 API 级别：4.x/API16 上带 21+ 的属性无效）——
+  { attr: "android:statusBarColor", desc: "状态栏颜色（API21+，4.x 无效）", type: "color" }, // i18n-ignore
+  { attr: "android:navigationBarColor", desc: "导航栏颜色（API21+，4.x 无效）", type: "color" }, // i18n-ignore
+  { attr: "android:windowDrawsSystemBarBackgrounds", desc: "状态栏/导航栏背景由窗口绘制（API21+）", type: "bool" }, // i18n-ignore
+  { attr: "android:windowContentTransitions", desc: "窗口内容过渡动画（API21+）", type: "bool" }, // i18n-ignore
+  { attr: "android:windowLightStatusBar", desc: "状态栏深色文字（API23+，4.x 无效）", type: "bool" }, // i18n-ignore
+  { attr: "android:windowLightNavigationBar", desc: "导航栏深色图标（API26+）", type: "bool" }, // i18n-ignore
+  { attr: "android:forceDarkAllowed", desc: "允许系统强制深色（API29+）", type: "bool" }, // i18n-ignore
+  { attr: "android:windowSplashScreenBackground", desc: "启动画面背景（API31+）", type: "color" }, // i18n-ignore
   { attr: "windowNoTitle", desc: "关闭标题", type: "bool" }, // i18n-ignore
   { attr: "windowActionBar", desc: "是否显示 ActionBar", type: "bool" }, // i18n-ignore
   { attr: "rippleColor", desc: "波纹颜色", type: "color" }, // i18n-ignore
@@ -69,22 +74,31 @@ export const THEME_ITEM_DESCS: ThemeItemDesc[] = [
 
 /** 老项目/AppCompat 常见属性（不在 M3 表里，但配上说明更有用；不算「自定义」） */
 const EXTRA_DESCS: ThemeItemDesc[] = [
+  // —— AppCompat 属性（API14+ 全版本有效，4.x 也能用）——
   { attr: "colorPrimaryDark", desc: "主色深色变体（状态栏常用）", type: "color" }, // i18n-ignore
   { attr: "colorAccent", desc: "强调色（复选框/开关等）", type: "color" }, // i18n-ignore
-  { attr: "colorControlNormal", desc: "控件默认色", type: "color" }, // i18n-ignore
-  { attr: "colorControlActivated", desc: "控件激活色", type: "color" }, // i18n-ignore
-  { attr: "windowBackground", desc: "窗口背景", type: "color" }, // i18n-ignore
-  { attr: "android:windowBackground", desc: "窗口背景", type: "color" }, // i18n-ignore
+  { attr: "colorControlNormal", desc: "控件默认色（未选中边框/底）", type: "color" }, // i18n-ignore
+  { attr: "colorControlActivated", desc: "控件激活色（勾/滑块/Radio 点）", type: "color" }, // i18n-ignore
+  { attr: "colorControlHighlight", desc: "控件按压高亮（API21+ 为波纹，4.x 仅变色）", type: "color" }, // i18n-ignore
+  { attr: "colorButtonNormal", desc: "按钮默认底色（AppCompat 全版本有效）", type: "color" }, // i18n-ignore
+  { attr: "colorSwitchThumbNormal", desc: "开关/滑块默认色", type: "color" }, // i18n-ignore
+  // —— 背景 / 文字（全版本有效）——
+  { attr: "windowBackground", desc: "窗口背景（页面底色）", type: "color" }, // i18n-ignore
+  { attr: "android:windowBackground", desc: "窗口背景（页面底色，全版本有效）", type: "color" }, // i18n-ignore
+  { attr: "android:colorBackground", desc: "窗口背景色（全版本有效）", type: "color" }, // i18n-ignore
   { attr: "android:textColorPrimary", desc: "主文字颜色", type: "color" }, // i18n-ignore
   { attr: "android:textColorSecondary", desc: "次文字颜色", type: "color" }, // i18n-ignore
+  { attr: "android:textColorHint", desc: "提示文字颜色", type: "color" }, // i18n-ignore
+  // —— 窗口行为（全版本）——
   { attr: "android:windowNoTitle", desc: "关闭标题", type: "bool" }, // i18n-ignore
   { attr: "android:windowActionBar", desc: "是否显示 ActionBar", type: "bool" }, // i18n-ignore
+  { attr: "android:alertDialogTheme", desc: "对话框主题（AlertDialog 用）", type: "other" }, // i18n-ignore
 ];
 
 /** M339：styles.xml 控件样式里 <item> 的常用属性（android: 控件属性） */
 export const STYLE_ITEM_DESCS: ThemeItemDesc[] = [
   { attr: "android:background", desc: "控件背景", type: "color" }, // i18n-ignore
-  { attr: "android:backgroundTint", desc: "背景着色", type: "color" }, // i18n-ignore
+  { attr: "android:backgroundTint", desc: "背景着色（API21+；4.x 无效，老设备请用 background drawable）", type: "color" }, // i18n-ignore
   { attr: "android:textColor", desc: "文字颜色", type: "color" }, // i18n-ignore
   { attr: "android:textColorHint", desc: "提示文字颜色", type: "color" }, // i18n-ignore
   { attr: "android:textSize", desc: "文字大小", type: "dimen" }, // i18n-ignore
@@ -99,7 +113,7 @@ export const STYLE_ITEM_DESCS: ThemeItemDesc[] = [
   { attr: "android:layout_width", desc: "布局宽 wrap_content/match_parent/dp", type: "other" }, // i18n-ignore
   { attr: "android:layout_height", desc: "布局高 wrap_content/match_parent/dp", type: "other" }, // i18n-ignore
   { attr: "android:gravity", desc: "内部对齐", type: "other" }, // i18n-ignore
-  { attr: "android:elevation", desc: "阴影高程", type: "dimen" }, // i18n-ignore
+  { attr: "android:elevation", desc: "阴影高程（API21+，4.x 无效）", type: "dimen" }, // i18n-ignore
   { attr: "android:rippleColor", desc: "波纹颜色", type: "color" }, // i18n-ignore
   { attr: "android:strokeColor", desc: "描边颜色", type: "color" }, // i18n-ignore
   { attr: "android:strokeWidth", desc: "描边宽度", type: "dimen" }, // i18n-ignore

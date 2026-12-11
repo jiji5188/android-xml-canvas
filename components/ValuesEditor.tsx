@@ -413,7 +413,7 @@ export function ValuesEditor({ xml, onChange, onNote, className, reservedNames }
       {/* M341：属性名 / parent 的过滤列表（原生 datalist，随输入过滤） */}
       <datalist id="axv-attr-dl" aria-hidden="true">
         {attrOptions.map((d) => (
-          <option key={d.attr} value={d.attr} />
+          <option key={d.attr} value={d.attr} label={d.desc} />
         ))}
       </datalist>
       <datalist id="axv-parent-dl" aria-hidden="true">

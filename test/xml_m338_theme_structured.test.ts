@@ -22,8 +22,8 @@ const THEMES = `<resources>
 </resources>`;
 
 describe("M338 主题属性说明表", () => {
-  it("收录 35 条 M3 / 系统属性", () => {
-    expect(THEME_ITEM_DESCS).toHaveLength(35);
+  it("收录 40 条 M3 / 系统属性", () => {
+    expect(THEME_ITEM_DESCS).toHaveLength(40);
     for (const d of THEME_ITEM_DESCS) {
       expect(d.attr).toBeTruthy();
       expect(d.desc).toBeTruthy();
@@ -34,8 +34,8 @@ describe("M338 主题属性说明表", () => {
   it("按名查说明（带/不带 android: 前缀都能命中）", () => {
     expect(themeItemDesc("colorPrimary")?.desc).toBe("M3 主色");
     expect(themeItemDesc("colorPrimary")?.type).toBe("color");
-    expect(themeItemDesc("android:statusBarColor")?.desc).toBe("状态栏颜色");
-    expect(themeItemDesc("statusBarColor")?.desc).toBe("状态栏颜色"); // 前缀回退
+    expect(themeItemDesc("android:statusBarColor")?.desc).toContain("状态栏颜色");
+    expect(themeItemDesc("statusBarColor")?.desc).toContain("状态栏颜色"); // 前缀回退
     expect(themeItemDescText("colorScrim")).toBe("遮罩颜色");
     expect(themeItemType("shapeCornerLarge")).toBe("dimen");
     expect(themeItemDesc("myCustomAttr")).toBeUndefined();

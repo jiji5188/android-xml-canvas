@@ -310,6 +310,13 @@ public class BuildApkHelper {
             linkArgs.add("--manifest"); linkArgs.add(man.getAbsolutePath());
             linkArgs.add("--min-sdk-version"); linkArgs.add(String.valueOf(minSdkVersion));
             linkArgs.add("--target-sdk-version"); linkArgs.add(String.valueOf(targetSdkVersion));
+            // M565：minSdk<21 时 aapt2 会把含 API21+ 属性的 vector drawable 做 auto-versioning——
+            //   完整版挪到 drawable-v21/，drawable/ 留一个属性被剥光的降级版。API16 设备只会看到降级版
+            //   → VectorDrawableCompat 探针 abc_vector_test 读到 viewportWidth=0 → XmlPullParserException
+            //   → checkVectorDrawableSetup 兆NotFoundException → 启动崩（2.64 实测）。AGP 的
+            //   vectorDrawables.useSupportLibrary=true 等价物就是这个 --no-version-vectors：
+            //   不拆 v21、保留完整属性，API<21 上由 VectorDrawableCompat 接管解析。
+            linkArgs.add("--no-version-vectors");
             linkArgs.add("--auto-add-overlay");
             linkArgs.add("--java"); linkArgs.add(genDir.getAbsolutePath());
             linkArgs.add("--custom-package"); linkArgs.add(pkg);

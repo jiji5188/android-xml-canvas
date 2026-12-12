@@ -94,6 +94,8 @@ public class MainActivity extends Activity {
     private Bridge bridge;
     /** M100：返回键正在等 JS 回调，防连按重复触发 */
     private boolean backAsking;
+    /** M570：WebView 渲染进程崩溃计数（第一次自动 recreate 恢复，再崩只报诊断，防循环） */
+    private int webCrashCount = 0;
     /** M32c：AI 专用 MessagePort（不依赖 JS 桥对象注册表，页面重载后重建） */
     private android.webkit.WebMessagePort aiPort;
     /** M549：port 是否经过 JS 握手确认（未确认就用 evaluateJavascript，避免静默丢消息） */
@@ -165,6 +167,21 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest req,
                                         android.webkit.WebResourceError err) {
                 note("LOAD ERROR " + req.getUrl() + " -> " + err.getDescription());
+            }
+
+            // M570：渲染进程崩了（系统杀 WebView 渲染进程，页面瞬间变空白）。
+            // 自动 recreate 一次；再崩不再 recreate（防循环），把诊断显示出来。
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                boolean crashed = detail != null && detail.didCrash();
+                webCrashCount++;
+                note("RENDER PROCESS GONE crashed=" + crashed + " count=" + webCrashCount);
+                if (webCrashCount <= 1) {
+                    recreate();
+                } else {
+                    showDiag("WebView 渲染进程崩溃且自动恢复失败，请重启应用再试");
+                }
+                return true; // 已处理，系统不再回收本进程
             }
 
             @Override

@@ -4,6 +4,7 @@
 // 编辑器主页面在 /xml 路由；这里捕获该段内渲染异常，把错误信息直接画出来，
 // 而不是让 Next 换成空白页。错误同时写 console.error → 原生 onConsoleMessage → 诊断日志。
 import { useEffect } from "react";
+import { t as tt } from "@/lib/i18n-src";
 
 const PRE: React.CSSProperties = {
   margin: "0 0 10px",
@@ -48,9 +49,9 @@ export default function RouteError({
         minHeight: "100vh",
       }}
     >
-      <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{"编辑器出错了"}</h2>
+      <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{tt("编辑器出错了")}</h2>
       <p style={{ fontSize: 13, margin: "0 0 12px", color: "#5F2120" }}>
-        {"请截图这一页发给开发者；也可以先点下面按钮重试。"}
+        {tt("请截图这一页发给开发者；也可以先点下面按钮重试。")}
       </p>
       <button
         type="button"
@@ -71,9 +72,9 @@ export default function RouteError({
           }
         }}
       >
-        {"重试"}
+        {tt("重试")}
       </button>
-      <pre style={PRE}>{"错误： " + msg}</pre>
+      <pre style={PRE}>{tt("错误： ") + msg}</pre>
       {stack ? <pre style={PRE}>{stack}</pre> : null}
     </div>
   );

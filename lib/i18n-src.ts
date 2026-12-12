@@ -3338,6 +3338,13 @@ export const SRC_EN: SrcDict = {
   "额外打印行（可选），每行一条 System.out.println(…)": "Extra print lines (optional), one System.out.println(…) per line",
   "生成并运行": "Generate & run",
 
+  // M570/M571：客户端崩溃兜底页（app/error.tsx + app/global-error.tsx）
+  "应用出错了（编辑器未能加载）": "Something went wrong (the editor failed to load)",
+  "编辑器出错了": "The editor hit an error",
+  "请截图这一页发给开发者；也可以先点下面按钮重试。": "Screenshot this page and send it to the developer, or tap the button below to retry.",
+  "重新加载": "Reload",
+  "错误： ": "Error: ",
+
 };
 
 /** 繁體 —— 只登记与英文不同的；没登记的先走英文兜底（见 t()） */

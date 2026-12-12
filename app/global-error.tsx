@@ -5,6 +5,7 @@
 // Next 会换成极简空白页（body 只剩几个字），用户只看到「编辑器没有渲染出来」。
 // 这里把错误信息直接画到页面上（可截图、可复制），并写 console.error 进原生日志。
 import { useEffect } from "react";
+import { t as tt } from "@/lib/i18n-src";
 
 const BTN: React.CSSProperties = {
   margin: "0 0 12px",
@@ -60,9 +61,9 @@ export default function GlobalError({
           color: "#B3261E",
         }}
       >
-        <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{"应用出错了（编辑器未能加载）"}</h2>
+        <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{tt("应用出错了（编辑器未能加载）")}</h2>
         <p style={{ fontSize: 13, margin: "0 0 12px", color: "#5F2120" }}>
-          {"请截图这一页发给开发者；也可以先点下面按钮重试。"}
+          {tt("请截图这一页发给开发者；也可以先点下面按钮重试。")}
         </p>
         <button
           type="button"
@@ -80,9 +81,9 @@ export default function GlobalError({
             }
           }}
         >
-          {"重新加载"}
+          {tt("重新加载")}
         </button>
-        <pre style={PRE}>{"错误： " + msg}</pre>
+        <pre style={PRE}>{tt("错误： ") + msg}</pre>
         {stack ? <pre style={PRE}>{stack}</pre> : null}
       </body>
     </html>

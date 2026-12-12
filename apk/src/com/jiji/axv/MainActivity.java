@@ -157,6 +157,21 @@ public class MainActivity extends Activity {
             WebView.setWebContentsDebuggingEnabled(true);
         }
 
+        // M571：版本升级后首次启动清 WebView 缓存（含脚本代码缓存）。
+        // 升版后沿用旧缓存是混合 App 白屏的常见来源（旧脚本/旧 HTML 与新包混用）。
+        // 只清 HTTP/代码缓存，不动 localStorage（用户的草稿数据）。
+        try {
+            int vc = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+            int lastVc = getSharedPreferences(PREF, MODE_PRIVATE).getInt("lastVersionCode", -1);
+            if (lastVc != vc) {
+                getSharedPreferences(PREF, MODE_PRIVATE).edit().putInt("lastVersionCode", vc).apply();
+                web.clearCache(true);
+                note("版本变化 " + lastVc + " -> " + vc + "，已清理 WebView 缓存");
+            }
+        } catch (Exception e) {
+            note("版本缓存检查失败 " + e);
+        }
+
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {

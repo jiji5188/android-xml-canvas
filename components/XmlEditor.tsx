@@ -235,6 +235,7 @@ import {
   wrapSiblings,
   canUnwrap,
 } from "@/lib/xml/clip";
+import { bootProjectFromStorage } from "@/lib/xml/boot-project";
 import { LS_KEY_XML, LS_KEY_RES, LS_KEY_ICONS, LS_KEY_PROJECT, LS_KEY_SAMPLE, lsGet, lsSet, lsSetJson } from "@/lib/xml/storage";
 import { readLastRel, writeLastRel } from "@/lib/xml/last-rel";
 import { SAMPLES } from "@/lib/xml/samples";
@@ -308,21 +309,10 @@ export interface XmlEditorProps {
 }
 
 export function XmlEditor({ initialProject = null, onExit }: XmlEditorProps) {
-  /** 启动引导：项目（多文件）优先，没有存档时从上次的 xml 建一个单文件项目 */
+  /** 启动引导：项目（多文件）优先，没有存档时从上次的 xml 建一个单文件项目。
+   *  M571：抽到 lib/xml/boot-project.ts —— 存档异常不再拖垮启动（缓存自愈 + 示例项目兕底）。 */
   const bootRef = useRef<{ project: Project; xml: string } | null>(null);
-  if (bootRef.current === null) {
-    const saved = parseProject(lsGet(LS_KEY_PROJECT));
-    const raw = lsGet(LS_KEY_XML) ?? SAMPLES.list;
-    if (saved) {
-      const f = activeFile(saved);
-      bootRef.current = { project: saved, xml: f?.xml ?? raw };
-    } else {
-      bootRef.current = {
-        project: createProject(tt("我的项目"), { name: guessFileName(raw), xml: raw }),
-        xml: raw,
-      };
-    }
-  }
+  if (bootRef.current === null) bootRef.current = bootProjectFromStorage();
   /** M366（路线 2）：共享核心 state 下沉到 useEditorState，壳/各组都读 E */
   const E = useEditorState(bootRef.current!);
   const { xml, setXml, project, setProject, resExtras, setResExtras, resCacheRev, bumpResCache, docRef, liveXmlRef, xmlSyncTimer, setXmlAndTrackRef, currentXml, flushXml } = E;

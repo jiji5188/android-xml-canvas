@@ -1,8 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.jiji.axv"
-    android:versionCode="600"
-    android:versionName="1.19.82">
+    android:versionCode="601"
+    android:versionName="1.19.83">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -36,12 +36,10 @@
             android:name=".PreviewActivity"
             android:label="真渲染预览"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:exported="false" />
+        <!-- M569：去掉 MAIN/LAUNCHER 意图过滤器——预览只用 MainActivity 显式 Intent 跳转，
+             不需要桌面独立入口（用户 12-12 08:24 要求隐藏桌面图标）；要重新出现改回
+             exported=true + MAIN/LAUNCHER 过滤器即可 -->
 
         <!-- M320：主题专用预览页（从主题面板点「预览」跳过来，代码里 setTheme 加载选中主题样式） -->
         <activity

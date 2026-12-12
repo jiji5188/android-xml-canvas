@@ -52,12 +52,19 @@ export default function RootLayout({
               "window.addEventListener('unhandledrejection',function(e){var r=e.reason||{};" +
               "report('rejection',r.stack||r.message||String(r));});" +
               // M571：缓存自检——统计 localStorage 占用（主日志可见）+ 自动清除损坏的 JSON 键。
-              // 以前编辑器状态全靠 localStorage，缓存吃满 5MB 或某键写坏时，编辑器没有任何提示。
-              "try{var tot=0,i,k,v,bad=[];" +
-              "for(i=0;i<localStorage.length;i++){k=localStorage.key(i);v=localStorage.getItem(k)||'';tot+=k.length+v.length;" +
+              // M572：再加两件事——① 全局捕获 setItem 的 QuotaExceededError（配额满时任何
+              // 裸 setItem 抛出来都会把 React 树打塔 → 白屏）② 打出 TOP5 大键，定位谁吃满的。
+              "try{var P=Storage.prototype,origSet=P.setItem;" +
+              "P.setItem=function(kk,vv){try{return origSet.call(this,kk,vv);}catch(e){" +
+              "try{console.error('AXVLS: \u5199\u5165\u5931\u8d25('+(e&&e.name)+') '+kk+' len='+(vv==null?0:String(vv).length));}catch(_){}}};" +
+              "}catch(e){}" +
+              "try{var tot=0,i,k,v,bad=[],sizes=[];" +
+              "for(i=0;i<localStorage.length;i++){k=localStorage.key(i);v=localStorage.getItem(k)||'';var z=k.length+v.length;tot+=z;sizes.push([k,z]);" +
               "if(k==='axv.project.v1'||k==='axv.autosave.resources'||k==='axv.autosave.icons'||k==='axv.appicon.v1'){" +
               "try{JSON.parse(v);}catch(e){bad.push(k);localStorage.removeItem(k);console.error('AXVLS: \u7f13\u5b58\u635f\u574f\u5df2\u6e05\u9664 '+k);}}}" +
-              "console.error('AXVLS: \u5360\u7528 '+Math.round(tot/1024)+'KB / '+localStorage.length+' \u9879'+(bad.length?'\uff0c\u5df2\u6e05 '+bad.join(','):''));" +
+              "sizes.sort(function(a,b){return b[1]-a[1];});" +
+              "var top=sizes.slice(0,5).map(function(x){return x[0]+'='+Math.round(x[1]/1024)+'K';}).join(' | ');" +
+              "console.error('AXVLS: \u5360\u7528 '+Math.round(tot/1024)+'KB / '+localStorage.length+' \u9879  TOP5: '+top+(bad.length?'  \u5df2\u6e05 '+bad.join(','):''));" +
               "}catch(e){console.error('AXVLS: \u4e0d\u53ef\u7528 '+e.message);}" +
               "})();",
           }}

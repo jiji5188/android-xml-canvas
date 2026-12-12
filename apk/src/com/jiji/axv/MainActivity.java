@@ -96,6 +96,8 @@ public class MainActivity extends Activity {
     private boolean backAsking;
     /** M570：WebView 渲染进程崩溃计数（第一次自动 recreate 恢复，再崩只报诊断，防循环） */
     private int webCrashCount = 0;
+    /** M572：白屏自动重载标记（每次进程只自动重载一次，防死循环） */
+    private boolean blankAutoReloaded = false;
     /** M32c：AI 专用 MessagePort（不依赖 JS 桥对象注册表，页面重载后重建） */
     private android.webkit.WebMessagePort aiPort;
     /** M549：port 是否经过 JS 握手确认（未确认就用 evaluateJavascript，避免静默丢消息） */
@@ -228,9 +230,32 @@ public class MainActivity extends Activity {
                             try { if (parts.length > 1) textLen = Integer.parseInt(parts[1].trim()); } catch (Exception ignored) { }
                             note("probe(" + delayOrFlag + "): " + v);
                             if (!rendered && textLen < 60 && delayOrFlag != 0) {
-                                showDiag("编辑器没有渲染出来（" + v + "）");
+                                dumpBlank(v);
                             }
                         });
+            }
+
+            /** M572：白屏现场转储（到底剩了什么 DOM）+ 自动重载一次（防死循环） */
+        private void dumpBlank(String probeValue) {
+            if (web == null) return;
+            web.evaluateJavascript(
+                    "(function(){try{var b=document.body,err=document.getElementById('axv-js-err');"
+                            + "var a=['href='+location.href,'state='+document.readyState,"
+                            + "'h='+(b?b.scrollHeight:-1),'vis='+document.visibilityState,"
+                            + "'err='+(err?err.textContent.slice(0,300):'none'),"
+                            + "'DOM='+(b?b.innerHTML.slice(0,500):'')];"
+                            + "return a.join(' | ');}catch(e){return 'dump-err '+e.message;}})()",
+                    dump -> {
+                        String d = dump == null ? "" : dump.replace("\\n", " ").replace("\\\"", "'");
+                        note("BLANK DUMP: " + d);
+                        if (!blankAutoReloaded) {
+                            blankAutoReloaded = true;
+                            note("检测到白屏，自动重载一次");
+                            web.reload();
+                        } else {
+                            showDiag("编辑器没有渲染出来（" + probeValue + "）");
+                        }
+                    });
             }
         });
 
